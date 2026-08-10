@@ -33,6 +33,13 @@ htmlcov/
 # fallback depends on, built from a CC-BY public dataset.
 *.npy
 
+# --- Local-only notes ------------------------------------------------------
+# Planning docs from the Node -> FastAPI consolidation. Kept on disk as a
+# record of the reasoning, but not published: the migration is finished and
+# node-backend-inventory.md describes a directory that no longer exists.
+# Anything from them that still matters lives in CLAUDE.md.
+migration/
+
 # --- Logs ------------------------------------------------------------------
 *.log
 firebase-debug.log*

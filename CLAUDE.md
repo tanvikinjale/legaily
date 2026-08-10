@@ -21,7 +21,8 @@ React frontend (legaily-frontend)
 
 - `legaily-frontend/` — React 18 app (Create React App), the "Legaily" legal-aid UI. Talks to one backend via `REACT_APP_API_URL` (`src/api/config.js`), default `http://127.0.0.1:8080`.
 - `legaily-backend-fastapi/` — the FastAPI backend, all of it under `app/`. The original top-level `main.py` (AI/NLP-only) and both deploy configs have been deleted; `app/` replaced them entirely.
-- `migration/` — planning/research docs from the consolidation: `node-backend-inventory.md`, `fastapi-backend-inventory.md`, `gap-analysis.md`, `plan.md`. Now a historical record — `node-backend-inventory.md` describes a directory (`legaily-backend-node`) that no longer exists in this repo. Kept for the reasoning/decisions it documents, not as a description of current code.
+- `migration/` — **local only, gitignored, not on GitHub.** Planning docs from the Node→FastAPI consolidation (`plan.md`, `node-backend-inventory.md`, `fastapi-backend-inventory.md`, `gap-analysis.md`). The migration is finished and `node-backend-inventory.md` describes a directory that no longer exists, so they were unpublished rather than deleted. **A fresh clone will not have them** — references to `migration/*` below are pointers into that local record, not into the repo. Anything still load-bearing has been lifted into this file.
+- `README.md` — the public-facing readme: features, setup, costs, and an explicit "known limitations" section covering the auth gap and the Storage dependency.
 
 There is no root-level package.json, workspace config, or CI — each service is developed and run independently, from its own directory.
 

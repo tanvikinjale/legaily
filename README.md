@@ -1,1 +1,162 @@
-# legaily
+# Legaily
+
+A legal-aid web app for India. It takes the two things that make law hard to
+approach — documents written to be precise rather than readable, and case law
+that is difficult to search — and puts both in plain language.
+
+Built for two audiences: people dealing with a legal problem without a lawyer,
+and advocates who want the drafting and diary work to take less time.
+
+> **Not legal advice.** Everything here is general information. The AI features
+> can be wrong, and the app says so on screen wherever it generates text.
+
+---
+
+## What it does
+
+**For people who need legal help**
+
+| Feature | What it does |
+|---|---|
+| **Doc.AI** | Upload a PDF and get it summarised, simplified, or translated into 13 Indian languages. Ask free-form questions about it. |
+| **Case Law Search** | Search real judgments from the Supreme Court, High Courts and tribunals via the Indian Kanoon API, filtered by court and date. |
+| **Judgment reader** | Read the full text beside an AI plain-language explanation, translatable into any of the 13 languages. Star judgments to keep them. |
+| **Legaily bot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). |
+
+**For advocates**
+
+| Feature | What it does |
+|---|---|
+| **Draft editor** | Nine ready Indian templates (legal notice, S.138 cheque-bounce notice, affidavit, bail application, consumer complaint, rent agreement, power of attorney, RTI application, vakalatnama), your own saved templates, Word import, and PDF/DOCX export with basic formatting. |
+| **Advocate diary** | Hearings calendar that syncs new entries to Google Calendar. |
+| **Document sharing** | Upload a file, get a share code, hand the code to whoever needs the document. |
+
+---
+
+## Stack
+
+**Frontend** — React 18 (Create React App), Tailwind CSS, react-router,
+react-big-calendar, lucide-react.
+
+**Backend** — FastAPI, Firebase Admin SDK (Auth / Firestore / Storage),
+Google Gemini (`google-genai`) for generation and embeddings, the Indian
+Kanoon API for case law, numpy for retrieval, reportlab and python-docx for
+document export.
+
+No vector database and no local ML models: retrieval is a numpy cosine
+similarity over precomputed Gemini embeddings, which is faster than building
+an index for documents of this size.
+
+---
+
+## Running it locally
+
+### Prerequisites
+
+- Node 18+ and Python 3.11+
+- A Firebase project with **Authentication**, **Firestore** and **Storage** enabled
+- A Google Gemini API key
+- *(optional)* an Indian Kanoon API token — without it, case search falls back
+  to a bundled offline dataset
+- *(optional)* a Google OAuth client ID — without it, the diary works without
+  calendar sync
+
+### Backend
+
+```bash
+cd legaily-backend-fastapi
+python -m venv venv && venv\Scripts\activate     # macOS/Linux: source venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env                           # then fill in the values
+uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
+```
+
+`.env.example` documents every variable. The ones that matter most:
+
+| Variable | Needed for |
+|---|---|
+| `GEMINI_API_KEY` | Every AI feature. The app refuses to start without it. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to a Firebase service-account JSON |
+| `FIREBASE_API_KEY`, `FIREBASE_STORAGE_BUCKET` | Auth and file storage |
+| `EMAIL`, `EMAIL_PASSWORD` | Gmail SMTP for share-code notifications |
+| `INDIAN_KANOON_API_TOKEN` | Live case search. Blank is fine — it falls back. |
+
+Case search's offline fallback needs a one-off build:
+
+```bash
+python -m scripts.precompute_case_embeddings
+```
+
+### Frontend
+
+```bash
+cd legaily-frontend
+npm install
+npm start                                        # http://localhost:3000
+```
+
+`.env` already points at `http://127.0.0.1:8080`. For Google Calendar sync,
+put `REACT_APP_GOOGLE_CLIENT_ID` in `.env.local`.
+
+### Tests
+
+```bash
+cd legaily-backend-fastapi && pytest tests/      # 157 tests
+cd legaily-frontend && CI=true npx react-scripts build
+```
+
+Every external service is mocked, so the backend suite needs no credentials
+and makes no billed calls.
+
+---
+
+## Costs
+
+The Indian Kanoon API is prepaid: **₹0.50 a search**, **₹0.20 a judgment**.
+New accounts get ₹500 of free credit, and non-commercial projects can apply
+for ₹10,000/month free. To keep that bounded the app has a per-IP rate limit
+and a **daily cap on billed calls** — past the cap, case search degrades to
+the offline dataset instead of spending. Results and judgments are cached, and
+cache hits never consume the daily allowance.
+
+Gemini calls run on the free tier, which is shared between document Q&A,
+explanations and the chatbot.
+
+---
+
+## Known limitations
+
+Stated plainly, because they matter more than the feature list.
+
+- **Auth is not a security boundary.** The frontend stores a Firebase uid in
+  `localStorage` and route guards check only that it exists. `/api/*` endpoints
+  are unauthenticated and trust the `userId` they're given, so one user could
+  read another's saved cases or templates by passing their id. Closing this
+  means verifying a Firebase ID token per request — the backend already has the
+  machinery in `app/auth/`.
+- **The profile "role" grants nothing.** It's descriptive personalisation, not
+  authorisation.
+- **Document sharing needs Firebase Storage enabled** on the project. Without
+  it, uploads fail — as does the uploaded-template library in Drafts.
+- **The offline case-law fallback covers Supreme Court judgments from 2024
+  onward only** (~1,100), because that's as far back as the free eCourts
+  dataset publishes headnotes. It exists so search never hard-fails, not as a
+  substitute for the live API.
+- **No deployment configuration.** The app runs locally; nothing here describes
+  how to deploy it.
+- **AI output is unverified.** Summaries and explanations are generated from
+  the source document or judgment and can be wrong. The UI always keeps the
+  original one click away.
+
+---
+
+## Data and attribution
+
+Case law comes from the [Indian Kanoon API](https://api.indiankanoon.org/),
+whose terms require visible attribution — the app credits IKanoon wherever
+live results are shown.
+
+The offline dataset is built from the
+[Registry of Open Data on AWS](https://registry.opendata.aws/indian-supreme-court-judgments/)
+mirror of the eCourts portal (CC-BY-4.0). Every record is a real judgment with
+the Court's own published headnote; nothing is generated.
