@@ -1,0 +1,305 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Architecture overview
+
+One frontend, one backend:
+
+```
+React frontend (legaily-frontend)
+   │
+   └──> FastAPI backend (legaily-backend-fastapi/app/)
+           auth + cases + documents + drafts + genai + profile
+           (Firebase Auth/Storage/Firestore, Gmail SMTP,
+            Google Gemini, Indian Kanoon API)
+```
+
+**Nothing is deployed and there is no deploy config in this repo** — see "Migration status". `legaily-backend-node` (the original Express backend) and the original top-level `main.py` are both deleted; `app/` replaced them. If an old Render service is still running somewhere, it is serving code that exists nowhere here.
+
+## Repository layout
+
+- `legaily-frontend/` — React 18 app (Create React App), the "Legaily" legal-aid UI. Talks to one backend via `REACT_APP_API_URL` (`src/api/config.js`), default `http://127.0.0.1:8080`.
+- `legaily-backend-fastapi/` — the FastAPI backend, all of it under `app/`. The original top-level `main.py` (AI/NLP-only) and both deploy configs have been deleted; `app/` replaced them entirely.
+- `migration/` — planning/research docs from the consolidation: `node-backend-inventory.md`, `fastapi-backend-inventory.md`, `gap-analysis.md`, `plan.md`. Now a historical record — `node-backend-inventory.md` describes a directory (`legaily-backend-node`) that no longer exists in this repo. Kept for the reasoning/decisions it documents, not as a description of current code.
+
+There is no root-level package.json, workspace config, or CI — each service is developed and run independently, from its own directory.
+
+## Features
+
+- **Document translation** — upload a PDF, get it translated to a chosen language. Implemented as `/process_pdf/` called with a `translation_language` form field; the answer is passed through `deep-translator`'s `GoogleTranslator`.
+- **Document summarization** and **simplification** — same `/process_pdf/` endpoint, just called with a different canned `query` string (`"Summarize the document"` / `"Simplify the language of the document"`). There is no dedicated summarize/simplify route server-side — it's all prompt variation on one endpoint. Driven from `Docai.jsx` and `Translate.jsx` (two near-duplicate frontend components that both wrap this same endpoint).
+- **Document Q&A** — free-form question against an uploaded PDF, same `/process_pdf/` endpoint with the user's question as `query`.
+- **Chatbot** — `QueryPage.jsx` → `POST /chatbot` (`app/genai/chatbot.py`). **Implemented; this was dead from the project's start** — the frontend called the route and no backend ever served it. It now answers general questions about Indian law via Gemini.
+
+  The response shape was **not invented** — `QueryPage.jsx` already rendered `{lawyer_response, potential_charges[], rights[], next_steps[]}`, so the backend matches that exactly and the transcript rendering needed no changes. Those four fields come from **Gemini's `response_schema` (JSON mode)**, not from parsing prose: a missing section is then a schema violation rather than a silent rendering gap. Verified live — the SDK accepts a pydantic model as the schema.
+
+  **No Indian Kanoon lookup**, deliberately: grounding every message in live case law would cost ₹0.50 a turn and turn a conversation into a bill. Users wanting real citations have Case Law Search. A chat turn costs one Gemini call and nothing against the prepaid balance.
+
+  Multi-turn: the frontend sends prior turns as `history` (it holds no server session), capped at `MAX_HISTORY_TURNS = 12` to bound the prompt. Roles are mapped `bot → model` for Gemini. `history` is optional, so the original one-shot body still works.
+
+  **Safety posture — don't loosen without thinking about who's reading.** The system prompt forbids inventing section numbers, claiming to be a lawyer, and promising outcomes; it points at real help (DLSA, NLSA helpline 15100, 112 for emergencies). The UI carries a matching always-visible disclaimer. Same reasoning as the judgment explainer's.
+- **Indian case search** — `POST /ask`, backed by the **live Indian Kanoon API** (`app/genai/kanoon.py`) with the local dataset as an automatic fallback. This replaced the previous local-only search; anything claiming `/ask` is "not a live external API integration" is out of date.
+
+  **How the two paths interact** (`app/genai/case_search.py`'s `search_cases` dispatcher): if `INDIAN_KANOON_API_TOKEN` is set, query Indian Kanoon; on any `KanoonError` — bad token, spent prepaid balance, timeout, unparseable payload — log a warning and fall through to local semantic search. Both paths return the **same case shape**, so nothing downstream branches on which answered; each case carries a `source` field (`"indiankanoon"` / `"local"`) that the UI uses for attribution and for the "these are offline results" notice. Court/date filters are meaningful to Indian Kanoon only — the local dataset is Supreme Court 2024+ in its entirety, so a fallback response ignores them and says so.
+
+  **Indian Kanoon specifics — measured against the live API, not their docs.** Their documentation was wrong about three separate things, each of which failed *silently*. Verify anything new here against a real response rather than trusting the docs:
+
+  | Their docs say | The live API actually does |
+  |---|---|
+  | `doctypes`/`fromdate`/`todate` are request parameters | **Ignored as parameters.** They must be folded into `formInput` (`"query doctypes:supremecourt fromdate:01-01-2015"`). As params: 1708 hits, 9 of 10 the wrong court. Inline: 92 hits, all correct. No error either way — just unfiltered results. See `kanoon.build_form_input` |
+  | `found` is "the total number of documents matching" | It's a **human-readable string**, `"1 - 10 of 16430"`. `int()` on it raised, and the fallback quietly reported the page size — so "showing 10 of 10" and the Load-more button never appeared. See `kanoon._parse_found` |
+  | `/doc/` returns `citeList` / `citedbyList` | The keys are **`cites` / `citedby`**. Reading only the documented names gave every judgment an empty citation list. Both spellings are now accepted |
+
+  - Search is `POST /search/` with parameters **in the query string, not a body** (a JSON body is silently ignored). Auth is `Authorization: Token <token>`. `pagenum` is 0-based at 10 results a page. There is **no sort parameter** — don't offer date sorting in the UI.
+  - **Costs, per uncached call**: search ₹0.50, judgment ₹0.20 — against a prepaid balance. Hence the bounded LRUs in `kanoon.py` (searches and documents cached separately) and no search-as-you-type. Signup includes ₹500 free credit; non-commercial use can apply for ₹10,000/month free after admin verification.
+  - **Attribution is mandatory** under their T&Cs — `AvailableDocuments.jsx` and `CaseDetail.jsx` render a "powered by IKanoon" credit whenever live results are shown. Don't remove it. Their terms ask for their logo specifically; the current text credit is a stand-in.
+  - `headline` snippets and the full `doc` are **raw HTML**, stripped server-side in `kanoon.strip_html` — deliberately, so no third-party markup reaches `dangerouslySetInnerHTML`.
+  - **Old judgments arrive one HTML block per hard-wrapped source line**, not per paragraph (a 1993 judgment: 1,385 blocks, 1,245 under 60 chars). `strip_html` reflows those into paragraphs, gated on `_looks_hard_wrapped` — the gate matters, since reflowing genuinely paragraphed text would glue it all together.
+  - `publishdate` is the date key — **confirmed live** for both search hits and documents.
+  - Search hits also carry `citation` ("1993 AIR 1960"), `author`, `bench`, `numcites`/`numcitedby`. None are surfaced yet; `citation` is the obvious next one.
+
+  The fallback dataset is **real Indian Supreme Court judgments** (1,110 records, 2024–2026), built by `scripts/build_case_dataset.py` from the [Registry of Open Data on AWS](https://registry.opendata.aws/indian-supreme-court-judgments/) mirror of the official eCourts portal, CC-BY-4.0. Every record is a real case with the Court's own published headnote as its `description` — nothing is generated.
+
+  It previously contained **generated placeholder data** — titles were Faker-style business lorem ("Deploy Granular E-Services", "Disintermediate Cross-Platform Communities") and 10,000 rows shared only 4,334 distinct descriptions, so search returned confident nonsense. **Do not "restore" a larger dataset by generating text.** ~1,100 is the real ceiling because the Supreme Court only began publishing digital headnotes around 2024; pre-2024 judgments exist in the source but have an empty `description`, and fabricated case law in a legal-aid app is worse than a small corpus.
+- **Profile** — `Profile.jsx` at `/profile`, reached from the header avatar (which was previously a `<button>` with no handler). Shows the Firebase email and uid (read-only — they're managed by Firebase, and `GET /api/auth/getuser` needs a Bearer token the frontend never receives), an **editable display name and role** persisted to Firestore, and counts of the user's saved cases, templates, diary entries and recent searches, each labelled "on your account" vs "on this device only".
+
+  ⚠️ **The role grants nothing.** It's descriptive personalisation, and the UI says so on screen. `/api/*` is unauthenticated and `userId` arrives unverified from localStorage, so anyone could set anyone's role. Before any permission depends on it, a Firebase ID token must be verified per request and the role derived server-side rather than trusted from a POST.
+
+- **Document sharing** — `ShareDocument.jsx` at `/share`. Upload a PDF → get a share code; paste a code → download the document.
+
+  **This replaced `JudgeView.jsx` and `LawyerView.jsx` (both deleted).** That pair framed the feature as a judge handing a document to a lawyer, and it could not work: files were stored at `{email}/{uuid}/` and `retrieve_file` listed the prefix for the **caller's own** email, so the only person who could redeem a code was the person who created it. Lawyer View's "Enter Email" box was decorative — the code sent `localStorage.email`, not the typed value. Nothing enforced the roles either; both screens were visible to any signed-in user, and Judge View's "Review" button had no handler.
+
+  Now: `shares/{code}/{filename}`, keyed on the code alone. The code is a uuid4 — 122 bits, so **the code IS the secret**, the same model as an unlisted share link. `/judge-view` and `/lawyer-view` redirect to `/share` so old links don't 404.
+
+  ⚠️ `/api/pdf/*` remains **unauthenticated**: anyone holding a code can download the document, and there is no per-user access control or audit trail. Acceptable for passing a filing to opposing counsel; not for anything needing proof of who fetched it.
+
+  🚨 **Firebase Storage is not enabled on this project, so this feature cannot work live yet.** Verified 2026-08-10: neither `legaily-88f56.firebasestorage.app` (what `.env` names) nor `legaily-88f56.appspot.com` exists — `bucket.exists()` is False for both, and uploads fail with *"The specified bucket does not exist."* This is **pre-existing and unrelated to the reframe**; it also silently breaks `/api/drafts/getAllTemplateNames` (the "Uploaded library" group, which is why that fetch is deliberately swallowed in `Drafts.jsx`). Fix in the Firebase console: Storage → Get started, then confirm the provisioned bucket name matches `FIREBASE_STORAGE_BUCKET`. Everything else — Firestore, Auth, Gemini, Indian Kanoon — works.
+
+- **Draft editor** — `Drafts.jsx`, with three template sources side by side: **common** (Firestore `common_templates`, seeded from `app/drafts/templates.py` — 9 Indian legal drafts: legal notice, S.138 cheque-bounce notice, affidavit, bail application, consumer complaint, rent agreement, power of attorney, RTI application, vakalatnama), **the user's own** (Firestore, saved from the editor *or imported from a Word file*), and the original **Firebase Storage library** (`getAllTemplateNames`, unchanged).
+
+  **Firestore is the store of record for common templates; the Python constant is the seed AND the fallback.** `list_common_templates()` reads Firestore, seeds it from the bundle on first run (so they're editable from the console without a redeploy), and falls back to the bundle if Firestore is unavailable. That fallback is deliberate — a drafting tool showing an empty list because a service account is missing is worse than one serving slightly stale copies. Results are sorted by (category, name); Firestore streams by document id, which would otherwise shuffle the categories together.
+
+  **Word import** — `POST /api/drafts/userTemplates/upload` takes a `.docx` (or `.txt`) and converts it back into the editor's markup: bold → `**`, underline → `__`, centred paragraph → `==...==`. Only body paragraphs are read; tables, headers/footers, images and footnotes are dropped, because the editor is a plain textarea with three inline markers and has nowhere to put them. `.doc` (the old binary format) is rejected with a message telling the user to re-save as `.docx`, since python-docx cannot read it.
+
+  **`==` markup now works closed or open.** The parser bug that deleted the text inside a closed `==...==` pair is **fixed** (see `_parse_formatted_content`'s divergence note) — it used to flush nothing and decide alignment from the toggle's end-of-line parity, so `==TITLE==` produced a centred *blank* line. The bundled templates still use the open-only form for readability; the Word importer emits the closed form, which is only safe because of the fix.
+
+- **Advocate diary** — `AdvDiary.jsx` (`react-big-calendar` + `moment`), with **Google Calendar integration** (`src/api/googleCalendar.js`). Entries persist to `localStorage` under `legaily.diaryEntries`; they previously lived in `useState` alone and vanished on refresh.
+
+  **Google auth uses Google Identity Services, NOT the installed `gapi-script`.** That package wraps `gapi.auth2`, which Google shut down on 31 March 2023 — it was never imported anywhere in `src/`. GIS supplies the token and plain `fetch` talks to the Calendar REST API, so no new dependency was needed. `gapi-script` is still in `package.json` and is now definitively dead weight; safe to remove.
+  - Scope is `calendar.events` (least privilege), not the broader `calendar`, which would also permit deleting whole calendars.
+  - **The access token is deliberately not persisted** — a bearer token in `localStorage` is readable by any injected script. Only a "was connected" flag is stored, which drives a silent re-auth (`prompt: ""`) on load. That silent attempt only runs if the flag is set, so a first-time visitor never gets an unexplained Google prompt.
+  - Requires `REACT_APP_GOOGLE_CLIENT_ID` (see `legaily-frontend/.env` for the Cloud console steps). **Blank is a supported state** — the panel says "not configured" and the diary works locally. Same posture as the Indian Kanoon token.
+  - Sync direction: new entries are **pushed** to the primary calendar (the returned event id is stored on the entry so a hearing is never created twice); upcoming Google events are **pulled** read-only into the calendar view and rendered in slate rather than the brand gradient, so the two sources are distinguishable. Full two-way sync (edits, deletions, conflict resolution) is deliberately not attempted.
+
+  Two bugs fixed while rewriting: the form paired `<input type="time">` with a separate AM/PM select, so picking 14:30 + "PM" parsed `"14:30 PM"` against a 12-hour format and stored the literal string **"Invalid date"**; and attachments are base64 data URLs that can exhaust the ~5MB `localStorage` quota, which now falls back to saving entries *without* attachments and says so rather than silently dropping everything.
+
+  `src/styles/calendar.css` themes `react-big-calendar` to the brand tokens — its internals can't be reached with Tailwind classes.
+
+## Migration status: single backend, and no deployment
+
+The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
+
+**What's true:**
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (157 tests, `pytest tests/`).
+- **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
+- `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
+- Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
+
+**What's NOT true — don't assume otherwise:**
+- **There is no deployment configuration at all.** `render.yaml` and `vercel.json` were deleted: the first deployed the now-deleted `main.py`, the second pointed at `backend/main.py` and `api/main.py`, which never existed here. Nothing in this repo describes how to deploy it. Adding that is a from-scratch task, not an edit.
+- **Any old Render/Vercel service is beyond this repo's reach.** If `https://legailyjs.onrender.com` (the old Node backend) is still running, it is serving code that exists nowhere here. Stopping it requires the Render dashboard.
+- **Firebase Storage is not enabled on the project**, so the `/api/pdf/*` share flow and the Storage-backed draft library cannot work live — see "Document sharing" in Features.
+
+**For a real deployment**, the pieces are: a start command (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`), the env vars listed under "Environment variables", a way to supply the service-account JSON that `GOOGLE_APPLICATION_CREDENTIALS` points at, and a static build of `legaily-frontend` with `REACT_APP_API_URL` set to the deployed backend.
+
+## Commands
+
+### Frontend (`legaily-frontend/`)
+```
+npm install
+npm start          # dev server on http://localhost:3000
+npm test           # CRA/Jest watch mode (only the default CRA boilerplate test exists)
+npm run build      # production build
+```
+Styling mixes Tailwind (`tailwind.config.js`) with MUI (`@mui/material`) and hand-written CSS in `src/styles/`.
+
+Backend base URL is `REACT_APP_API_URL` (see `.env`, committed with a default of `http://127.0.0.1:8080`) — every component imports it from `src/api/config.js` rather than hardcoding a URL. `legaily-backend-fastapi/app/` needs to actually be running at that URL for the app to work end-to-end locally.
+
+### FastAPI backend (`legaily-backend-fastapi/`)
+
+**`app/` — the unified backend, what local dev actually runs:**
+```
+python -m venv venv && venv\Scripts\activate   # a venv/ already exists in this dir
+pip install -r requirements.txt
+copy .env.example .env                          # then fill in real GEMINI_API_KEY, FIREBASE_API_KEY, etc.
+uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
+```
+Requires real Firebase (Application Default Credentials + `FIREBASE_STORAGE_BUCKET`) and Gmail SMTP creds to actually exercise `/api/pdf/*`/`/api/drafts/*`/email; `pytest` does not need any of that (see below).
+
+`/ask` needs `case_embeddings.npy`, a build artifact — generate it once with:
+```
+python -m scripts.build_case_dataset            # rebuild indian_court_cases.json from source (rarely needed)
+python -m scripts.precompute_case_embeddings    # ~23 API calls, resumable via a checkpoint file
+```
+**Free-tier quota is the practical constraint here**, not runtime: Gemini's free tier allows 100 embed requests/minute and **1,000/day**, so a full precompute of 1,110 cases can exhaust a day's allowance in one go (and while it runs it starves `/process_pdf/`, which shares the same quota). The script checkpoints to `case_embeddings.partial.npy` and resumes, so hitting the cap mid-run is safe — just re-run it.
+
+> **Current state: the artifact is incomplete — 300 of 1,110 embedded.** The daily quota ran out mid-build. `case_embeddings.npy` does not exist yet, only the partial checkpoint. Since `/ask` became Indian-Kanoon-first this is no longer fatal *if* a token is configured — but it means **the fallback is decorative**: with no token, or the moment Indian Kanoon errors, `/ask` raises instead of degrading gracefully, which is the exact scenario the fallback exists for. Re-running `python -m scripts.precompute_case_embeddings` resumes at 300 and needs ~810 more requests — comfortably inside one day's free allowance.
+Re-run it after changing `GEMINI_EMBEDDING_MODEL` or `GEMINI_EMBEDDING_DIMENSIONS`; the saved matrix is only valid for the model+dimension that produced it (`case_search.py` raises a clear error if the row count doesn't match the dataset, but it cannot detect a model change — that's on you).
+```
+pytest tests/            # run from legaily-backend-fastapi/, no real credentials needed — Firebase/SMTP/Gemini/HTTP calls are all mocked
+pytest tests/test_auth.py -v
+```
+
+**Dependency history worth knowing** — `requirements.txt`'s `fastapi`/`pydantic`/`langchain` pins were bumped together (0.95.2→0.141.1 / 1.10.7→2.13.4 / 0.0.218→1.3.14), because `google-genai` requires `pydantic>=2.0.0` **at every version ever published** and cannot coexist with the old pins at all — a fresh `pip install -r requirements.txt` could never have produced a working environment. That upgrade moved `app/core/config.py`'s `Settings` from `pydantic.BaseSettings` to `pydantic_settings.BaseSettings`. Two more gaps surfaced getting a clean install: `python-multipart` was missing despite `File(...)`/`Form(...)` being in use, and `faiss-cpu` was never listed at all — both moot now, since the code that needed FAISS is gone.
+
+## Architecture
+
+`rag.generate_content()` remains the single LLM call site and now takes optional `system_instruction` and `response_schema` — the latter is what puts Gemini into JSON mode for the chatbot. `strip_markdown` moved to `app/core/text.py` when the chatbot needed it too; both it and the judgment explainer render model output as plain text, and the model emits Markdown regardless of what the prompt says.
+
+### Frontend → backend wiring
+Every component imports `API_BASE_URL` from `src/api/config.js` (`process.env.REACT_APP_API_URL`, default `http://127.0.0.1:8080`) instead of hardcoding a URL — there is exactly one place to change the target. All components that call a backend (`SignIn.jsx`, `Signup.jsx`, `ShareDocument.jsx`, `Drafts.jsx`, `AvailableDocuments.jsx`, `CaseDetail.jsx`, `Docai.jsx`, `Translate.jsx`, `QueryPage.jsx`, `Profile.jsx`) point at the same `API_BASE_URL`. `QueryPage.jsx`'s `/chatbot` call now reaches a real endpoint (see Features).
+
+### Auth model
+No token-based session on the frontend: `SignIn.jsx`/`Signup.jsx` POST to `/api/auth/login`/`register` and, on success, stash `userId`/`email` directly in `localStorage`. `PrivateRoutes.jsx` gates routes purely by checking `localStorage.getItem('userId')` — it does not verify a Firebase ID token. Treat any "protected" frontend route accordingly (it's client-side-only gating, not verified server-side per-request). See "How auth works" under "Environment variables & third-party services" for the server-side mechanism.
+
+### Backend (`legaily-backend-fastapi/app/`)
+
+**The only backend.** Package layout: `auth/`, `cases/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
+
+Migrated routes preserve their origin's exact request/response shapes — status codes, JSON keys, even plain-text vs. JSON error bodies, and the old top-level `main.py`'s `{"detail": ...}` vs. the Node backend's `{"error": ...}` convention, both kept rather than unified. Routes added since (`/chatbot`, `/api/cases/*`, `/api/profile`, the drafts template endpoints) use `{"error": ...}` under `/api/*` and `{"detail": ...}` at the top level, matching that split. See `migration/plan.md` §5 and the callouts below.
+
+Endpoint status:
+
+| Method | Path | Status | Notes |
+|---|---|---|---|
+| GET | `/` | ✅ Migrated, tested | Health check |
+| POST | `/api/auth/register` | ✅ Migrated, tested | Calls Identity Toolkit REST API + verifies the token via firebase-admin, instead of trusting an unverified client-SDK object the way the old Node backend did (see `migration/node-backend-inventory.md`) |
+| POST | `/api/auth/login` | ✅ Migrated, tested | Same generic 401-on-any-failure the old Node backend had, preserved |
+| POST | `/api/auth/logout` | ✅ Migrated, tested | Always succeeds — no server-side session exists to clear under a Bearer-token model |
+| GET | `/api/auth/getuser` | ✅ Migrated, tested | Response shape preserved; **mechanism changed** — now requires a real `Authorization: Bearer` header verified per-request, fixing a process-global `auth.currentUser` bug the old Node backend had. Nothing in the frontend calls this endpoint |
+| POST | `/api/pdf/upload` | ✅ **Reframed**, tested | Stores at `shares/{code}/{filename}` and **returns the code**. No longer uses the old `${email}/${uuid}/` path — see below |
+| POST | `/api/pdf/access` | ✅ **Reframed**, tested | Redeems a code. Takes `{uniqueID}` only; the `email` field is gone |
+| GET | `/api/drafts/getAllTemplateNames` | ✅ Migrated, tested | Download URLs are now Admin-SDK signed URLs (1hr expiry) rather than Firebase client-SDK download-token URLs — different string, same `{name, url}` shape |
+| GET | `/api/drafts/getTemplate` | ✅ Migrated, tested | Still fetches whatever `url` query param it's given, same open-fetch pattern the old backend had — flagged, not tightened (see `migration/plan.md`'s "Decisions needed from you") |
+| POST | `/api/drafts/convertFile` | ✅ Migrated, tested, **two fixes** | PDF via `reportlab`, DOCX + the `**bold**`/`__underline__`/`==centre==` parser via `python-docx`. **Two deliberate divergences from the Node original**, both because the ported behaviour was actively wrong: (1) a closed `==...==` pair used to delete its own enclosed text *and* come out left-aligned — now flushes like the other markers, with alignment driven by "did this line carry a marker"; (2) the PDF branch ignored markup entirely and printed literal `**`/`==` into the document — it now renders the same formatting DOCX does. Error responses are plain text here, not JSON |
+| GET | `/api/drafts/commonTemplates` | ✅ New, tested | Firestore `common_templates`, seeded from `app/drafts/templates.py` and falling back to it when Firestore is unavailable. Content inline (one request, unlike the Storage pair) |
+| GET/POST/DELETE | `/api/drafts/userTemplates` | ✅ New, tested | A user's own saved templates, Firestore `draft_templates/{userId}/templates/{id}` — a **subcollection**, unlike `saveDraft` below. ⚠️ `userId` unverified, same caveat as saved cases |
+| POST | `/api/drafts/userTemplates/upload` | ✅ New, tested | Import a `.docx`/`.txt` as a user template, converting Word formatting back into the editor's markup |
+| POST | `/api/drafts/saveDraft` | ✅ Migrated, tested | **Behavior change, flagged**: the old Node version was a no-op stub (always returned success, persisted nothing). This activates the validation + Firestore write that controller had written but left commented out — success shape unchanged; a request missing `userId`/`documentContent` now gets a real 400 instead of a fake 200 |
+| POST | `/ask` | ✅ Migrated, tested, **rewritten, now live-backed** | Live Indian Kanoon search with local fallback (see Features). Rate limited (429 + `Retry-After`); degrades to local search once the daily cap is spent. Request body gained optional `doctypes`/`fromdate`/`todate`/`pagenum`; a bare `{"query": ...}` still works. **Response shape changed** from `{"cases": [...]}` to `{"cases": [...], "found": N, "pagenum": N}` when pagination landed; which source answered is still reported per-case, not as a top-level key. Returns 503 (not a bare 500) when both sources are unavailable. Errors use `{"detail": ...}`, not `{"error": ...}` — this endpoint never used the Node convention |
+| GET | `/api/cases/{tid}` | ✅ New, tested | Full judgment text + `cites`/`cited_by` (with `num_cites`/`num_cited_by` totals). **Costs ₹0.20** per uncached call; rate limited. 503 with no token, and a distinct 503 once the daily cap is spent — there's no local fallback, since the offline dataset holds headnotes, not judgment text |
+| POST | `/api/cases/{tid}/explain` | ✅ New, tested | Plain-language explanation via Gemini, optional `translation_language`. Rate limited; cached by tid. Reports `truncated` rather than silently summarising part of a long judgment. Output is Markdown-stripped — the model emits `###` headings despite the prompt forbidding them |
+| GET/PUT | `/api/profile` | ✅ New, tested | Display name + self-declared role, Firestore `profiles/{userId}`. A **single document** per user — correct here, unlike the list-shaped features. `GET /api/profile/roles` serves the allowed values so the dropdown and the server validation can't drift. ⚠️ The role is **descriptive, not an authorisation claim** |
+| GET/POST/DELETE | `/api/cases/saved` | ✅ New, tested | Per-user saved cases in Firestore at `saved_cases/{userId}/cases/{tid}` — a **subcollection**, unlike `save_draft`'s `document(userId).set()`, which overwrites the whole document each write. Deliberately **not** rate limited: costs nothing. ⚠️ `userId` is unverified (see below) |
+| POST | `/chatbot` | ✅ **New — was dead from day one** | General Indian-law Q&A via Gemini JSON mode. Optional `history` for multi-turn. Rate limited; no Indian Kanoon call, so no prepaid spend. 502 on a malformed model response |
+| POST | `/process_pdf/` | ✅ Migrated, tested, **rewritten** | Now: numpy top-k + content-hash cache instead of a per-request FAISS build (see "GenAI pipeline" below) |
+
+### GenAI pipeline (`app/genai/`)
+
+Rewritten in the efficiency pass; `app/genai/embeddings.py` is now the single place embeddings are produced, for both endpoints.
+
+**Models**: `gemini-3.6-flash` for generation, `gemini-embedding-001` at 768 dims (MRL-truncated from its native 3072) for embeddings. Four things here were verified against the live API and are easy to get wrong:
+- **Both previous defaults were dead.** `text-embedding-004` **404s and no longer appears in `models.list()` at all**, and `gemini-2.5-flash` returns *"no longer available to new users."* Neither could have worked against a current key — worth re-checking whenever a model default is inherited rather than tested.
+- `gemini-3.6-flash` is pinned deliberately rather than the `gemini-flash-latest` alias, which also works but silently shifts model behavior underneath you.
+- `embed_content` accepts **at most 100 contents per request**, and the free tier starts 429ing around 100 — hence `MAX_BATCH = 50` plus exponential backoff.
+- **MRL-truncated vectors come back unnormalized** (a 768-dim vector measured norm 0.59; only the full 3072-dim output is pre-normalized). `embeddings.normalize()` is therefore mandatory, not cosmetic — skipping it silently corrupts every similarity score rather than raising.
+
+**`/ask`** now goes to Indian Kanoon first (see Features) and only reaches the embedding path below when there's no token or the API fails. Note that the fallback costs a Gemini embed call per query while the live path costs none — the two failure modes are independent, and the Gemini free tier is shared with `/process_pdf/`.
+
+**`/ask`'s local fallback** loads `case_embeddings.npy` (~30MB, precomputed) and makes one API call to embed the query, then a single numpy matmul (`argpartition` top-k). Previously it downloaded a ~250MB sentence-transformers model and re-embedded all 10,000 cases *at every process startup*. Two deliberate behavior changes came with the rewrite, both improvements rather than ports: the NLTK lemmatize/stopword preprocessing is **gone** (that pipeline predates embedding models and degrades them), and query/document sides now use the asymmetric `RETRIEVAL_QUERY`/`RETRIEVAL_DOCUMENT` task types. These change result *ordering*, not response shape.
+
+**`/process_pdf/`** replaces the per-request FAISS index build with a numpy matmul (for a document that chunks into tens of pieces, building the index cost more than the brute-force search it was accelerating) and adds a bounded content-hash cache, so asking a second question about an already-uploaded PDF skips extract/chunk/embed entirely — the common path in the UI, where `Docai.jsx`/`Translate.jsx` fire summarize→simplify→ask against one upload.
+
+**Concurrency**: Gemini calls use the SDK's native async client (`client.aio`), so no thread offload is needed for them. The two genuinely blocking steps still go through `run_in_threadpool`: `extract_and_chunk` (PyPDF2, CPU-bound) and `GoogleTranslator` (`deep-translator` is sync network I/O). This matters — a blocking call on the event loop previously took the *entire server* down, not just the one request.
+
+**Retries**: both embedding paths retry transient failures (429/503) with exponential backoff, but on deliberately different budgets — the offline script retries patiently (a build can wait), while `aembed_texts` on the request path gives up after 3 attempts rather than hanging a user's request for a minute. Sustained quota exhaustion therefore still surfaces as a 500; that's intended, not a gap.
+
+**Encoding**: anything reading `indian_court_cases.json` must pass `encoding="utf-8"` explicitly. Real judgment text contains non-ASCII (curly quotes, ₹, diacritics in party names) and `Path.read_text()` defaults to the locale codec — cp1252 on Windows — which raises on those bytes. This was invisible until the dataset became real; the old placeholder data was pure ASCII.
+
+**Dependencies removed** in this pass, deliberately — don't re-add without reading the note in `requirements.txt`: `sentence-transformers`, `torch`, `transformers`, `faiss-cpu`, `langchain-community`, `langchain` (meta-package), `nltk`. That's ~3GB reclaimed, and `google-genai` is now the only ML/AI runtime dependency. Only `langchain-text-splitters` remains from the LangChain family (one pure-python class).
+
+Dependencies added across the earlier migration (`requirements.txt`): `firebase-admin`, `requests`, `python-multipart`, `reportlab`, `python-docx`, `numpy`, `pytest`/`httpx`, plus the major `fastapi`/`pydantic` version bump described under Commands above. `pyarrow` is pinned as **build-time only** — `scripts/build_case_dataset.py` reads the source dataset's parquet metadata; nothing imports it at runtime, so it can be omitted from a trimmed deploy image.
+
+**Incidental findings, unrelated to the migration itself, surfaced while getting a clean install working — none caused by this session's work:**
+- `python-multipart` was missing even though `main.py`'s `/process_pdf/` already uses `File(...)`/`Form(...)`, which FastAPI can't parse without it.
+- `faiss-cpu` was never listed at all — `langchain_community.vectorstores.FAISS` silently can't function without it.
+- `sentence-transformers==2.2.2`'s own pin was incompatible with any currently-installable `huggingface_hub` (`cached_download` was removed).
+- `google-genai` (added in an earlier session) requires `pydantic>=2.0.0` and can't coexist with the old `fastapi==0.95.2`/`langchain==0.0.218` pins at all — a fresh `pip install -r requirements.txt` could never have produced a working environment since that change was made. Worth checking whether the actual Render deployment was ever affected.
+
+## Environment variables & third-party services
+
+**FastAPI backend (`legaily-backend-fastapi/.env`, see `.env.example`):**
+- `GEMINI_API_KEY` — required; the app raises at startup if it's unset (no hardcoded fallback).
+- `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_EMBEDDING_DIMENSIONS` — optional overrides, default to `gemini-3.6-flash`, `gemini-embedding-001`, and `768`. Changing either embedding setting invalidates `case_embeddings.npy` — re-run the precompute script.
+- `FIREBASE_API_KEY` (Identity Toolkit REST calls), `FIREBASE_STORAGE_BUCKET`, `EMAIL`/`EMAIL_PASSWORD` (Gmail SMTP), and `GOOGLE_APPLICATION_CREDENTIALS` for the Firebase Admin SDK.
+- `INDIAN_KANOON_API_TOKEN` — optional, but `/ask` silently falls back to the local dataset without it. **Blank is a supported state, not a misconfiguration** — that's what makes the app usable before signup. `INDIAN_KANOON_BASE_URL` overrides the API host and should not normally be set.
+- `INDIAN_KANOON_DAILY_CALL_CAP` (100), `RATE_LIMIT_REQUESTS` (20), `RATE_LIMIT_WINDOW_SECONDS` (60), `TRUST_PROXY_HEADERS` (false) — the cost guards; see "Third-party services" below for how each behaves and why the defaults are what they are.
+
+**Third-party services:**
+- **Indian Kanoon API** (`app/genai/kanoon.py`) — live case-law search behind `/ask` and judgment reading behind `/api/cases/*`. Prepaid and **billed per call** (₹0.50/search, ₹0.20/judgment), unlike everything else here; see the Features section for the free allowances and the mandatory attribution requirement.
+
+  **Cost guards** (`app/core/limits.py`, wired up in `app/core/guards.py`) — the billed routes are still unauthenticated, so spend is bounded rather than gated:
+  - **Per-IP rate limit** (`RATE_LIMIT_REQUESTS`, default 20/60s) as a route dependency on `/ask`, `GET /api/cases/{tid}` and `/api/cases/{tid}/explain`. Returns 429 with `Retry-After`. Saved-cases routes are deliberately *not* limited — they cost nothing, and throttling someone's own bookmark list alongside searches would be pointless. The limiter's key map is LRU-bounded; an unbounded dict keyed by client IP is its own memory-exhaustion vector.
+  - **Daily cap on billed calls** (`INDIAN_KANOON_DAILY_CALL_CAP`, default 100/UTC day, `-1` disables). Charged inside `kanoon._request` — **the only outbound call site** — so cache hits and local-fallback responses never consume it, and the charge happens *before* the call so a stream of failures can't slip past. Past the cap, `/ask` degrades to the local dataset; `/api/cases/*` returns **503 saying the daily limit was hit**, not a generic 502, because there is no fallback for judgment text and "try again" would be wrong advice.
+  - `KanoonBudgetError` subclasses `KanoonError` on purpose, so every existing `except KanoonError` keeps degrading gracefully while callers that can say something better are able to single it out.
+  - ⚠️ **Both guards are in-process.** Two consequences: with `--workers N` the effective ceiling becomes cap × N, and a restart resets both (so a crash-loop resets the daily budget repeatedly). Making them durable and shared needs a Redis or Firestore counter and a round-trip per search — deliberately not done; the in-process version bounds the realistic failure mode (a script in a loop) at a known cost.
+  - `TRUST_PROXY_HEADERS` is **off by default**. Only turn it on behind a proxy that overwrites `X-Forwarded-For` (Render does); if nothing sets the header, trusting it lets a caller forge a fresh identity per request and bypass the limiter entirely.
+
+  ⚠️ **Saved cases trust an unverified `userId`.** It comes from `localStorage`, so any caller can read or write any user's saved cases by passing their id. Same posture as `/api/pdf/*` and `/api/drafts/*` — not a new hole, but saved cases are the app's first user-owned *list*. Closing it means verifying a Firebase ID token per request; `app/auth/service.py` already has the machinery.
+- **Firebase** (Auth, Storage, Firestore via Admin SDK) — user accounts, uploaded PDFs, draft templates.
+- **Gmail SMTP** — transactional email notifications (`app/email/service.py`).
+- **Google Gemini** (`google-genai` SDK) — all GenAI calls: generation *and* both endpoints' embeddings. The only ML/AI runtime dependency now; nothing runs locally.
+- **Google Translate** (via `deep-translator`'s `GoogleTranslator`, an unofficial wrapper — no API key) — answer translation.
+- **Google Calendar** (browser-side, via Google Identity Services + the Calendar REST API) — the advocate's diary. Frontend-only: the backend never sees the token. Needs `REACT_APP_GOOGLE_CLIENT_ID`; optional. See "Advocate diary" in Features.
+
+**How auth works now** (`app/`, the only backend left in this repo): `POST /api/auth/register`/`login` call Firebase's Identity Toolkit REST API and verify the returned token via firebase-admin before responding. `GET /api/auth/getuser` requires and verifies a real `Authorization: Bearer` header (request-scoped) — but nothing in the frontend calls it. `/api/pdf/*`/`/api/drafts/*` are **still unauthenticated** — that gap was carried forward from the original design, not closed, during the migration (see `migration/gap-analysis.md`). The frontend still stores `uid`/`email` directly in `localStorage` on login/signup and `PrivateRoutes.jsx` still gates "protected" routes purely by checking `localStorage.getItem('userId')` — client-side-only, not a security boundary.
+
+**Historical note**: the deleted Node backend used to run this differently — through Firebase's *client* SDK server-side, with no per-request identity check at all (`getUser`/`logoutUser` read shared, process-global SDK state). `app/`'s design deliberately does not preserve that mechanism, only the response shapes. See `migration/node-backend-inventory.md` for the full original behavior, since the source itself is gone.
+
+## Figma redesign (in progress)
+
+The frontend is being restyled to match a Figma design. **Visual layer only — component logic, state, and routing must stay intact.**
+
+- File: `https://www.figma.com/design/KY7u4Rgz5Nc2FwjLedMlhk/lega` (fileKey `KY7u4Rgz5Nc2FwjLedMlhk`, single page `0:1`)
+- Workflow: load the `figma:figma-design-to-code` skill **before** calling `get_design_context` — it's a hard prerequisite. `get_design_context` on `0:1` fails ("nothing selected"); target specific frames by node id.
+- The file defines **no Figma variables** (`get_variable_defs` returns `{}`), so all values are raw hex. They're transcribed into `legaily-frontend/tailwind.config.js` — use those tokens (`brand`, `ink`, `brand-gradient`, `shadow-brand-glow`, `rounded-pill/card`, `font-poppins`, `font-jakarta`) rather than re-hardcoding hexes. Fonts load in `public/index.html`.
+
+| Screen | Node | Component | Status |
+|---|---|---|---|
+| login | `37:536` | `SignIn.jsx` | ✅ done |
+| signup | `84:32` | `Signup.jsx` | ✅ done |
+| Home | `29:399` | `Home.jsx` + `Header.jsx` | ✅ done |
+| Judge view | `26:28` | ~~`JudgeView.jsx`~~ | ⛔ component deleted — folded into `ShareDocument.jsx` (see Features) |
+| Lawyer View | `26:66` | ~~`LawyerView.jsx`~~ | ⛔ component deleted — folded into `ShareDocument.jsx` |
+| Query Page | `16:68` | `QueryPage.jsx` / `AvailableDocuments.jsx` | ✅ done |
+| document | `20:2` | `Docai.jsx` / `Translate.jsx` | ✅ done |
+| draft | `31:2` | `Drafts.jsx` | ✅ done (see caveat) |
+
+**All screens are now styled.** `CI=true npx react-scripts build` compiles with **zero warnings** — keep it that way; it's the cheapest regression gate this project has.
+
+Caveat on `draft` (`31:2`): that frame does **not** depict the app's Drafts editor. It's a Home variant with a document workspace — no template dropdown, textarea, or Save/PDF/DOCX controls. `Drafts.jsx` was therefore styled with the design system established by the other frames plus that frame's document-panel treatment, rather than forced into a mismatched layout. If a real Drafts frame gets added to the Figma file, that component is the one to revisit.
+
+Two internal renames done for clarity (default exports unchanged, so no import churn): `AvailableDocuments.jsx` exported a component named `QueryPage`, and `Docai.jsx` exported one named `Translate` — both collided with the *other* file's component name and made it easy to edit the wrong one.
+
+Elements in the design with no backing logic were omitted rather than shipped dead, consistent with the deviations listed below: the Doc.AI output panel's copy/download icons, its recent-document thumbnails and "View all" link, and the Home newsletter's submit.
+
+**Deliberate deviations from the design — don't "correct" these without asking:**
+- Auth fields are labelled **Email**, not the design's "Username" — the field is bound to an email the API validates as one.
+- **"Sign in with Google" and "Forgot Password?" are omitted.** They appear in the design but have no backing logic; shipping dead controls in a legal app is worse than omitting them. Same reasoning for the Home newsletter form, which is presentational (no endpoint exists).
+- `Header.jsx` keeps the **app's real routes**, not the marketing nav (Home/About Us/Contact Us/Help) shown on the Home frame — those pages don't exist. The Figma *login* frame shows this same app nav, which is where the styling came from.
+- Existing project assets (`signin.png`, `signup.png`, `logo.png`, `upload.png`) are reused instead of re-exporting the design's Freepik illustration layers. `signin.png` happens to be the same illustration the design uses.
+
+**Verify visually, not just by compiling.** Two real bugs this pass only showed up in a browser: a decorative wave that overlapped the paragraph above it, and a stray nav scrollbar. Conversely, one "horizontal overflow" turned out to be a mid-render screenshot — measure the DOM (`scrollWidth` vs `clientWidth`, element rects) before changing layout. `CI=true npx react-scripts build` treats warnings as errors and is a good gate; the only warnings left are in the two not-yet-redesigned files.
+
+## Known inconsistencies to be aware of
+
+- `Docai.jsx` and `Translate.jsx` both drive the same `/process_pdf/` endpoint with overlapping upload/query/translate flows — check both before assuming a change to PDF Q&A only needs to happen in one place.
+- **There is nothing deployed and no deploy config.** Port `8080` is a local convention only — nothing enforces it beyond `legaily-frontend/.env`'s default. See "Migration status" for what a real deployment would need.
+- **Firebase Storage is not enabled on the project**, so `/api/pdf/*` (document sharing) and `/api/drafts/getAllTemplateNames` (the uploaded template library) cannot work live, whatever the code does. Firestore, Auth, Gemini and Indian Kanoon all work.
+
+## Security notes (do not "fix" silently — flag to the user first)
+
+- **Historical leak, still worth acting on**: the old top-level `main.py` and `render.yaml` (both now deleted) once contained a hardcoded OpenAI API key in plaintext. The backend has long since moved to Gemini and reads `GEMINI_API_KEY` from the environment with no fallback. **The original OpenAI key should still be revoked in the OpenAI dashboard** if that hasn't been done — deleting the files does not un-leak it.
+- **`git init` was run fresh on 2026-08-10**, so this repo has no history predating it. Nothing secret is in the tree — `secret/`, `legaily-backend-fastapi/.env` and `.env.local` are gitignored — but that also means there is no history to recover a lost `.env` from.
+- **The deleted `legaily-backend-node/.env` file may have held real secrets** (Gmail app password, Firebase config) that existed nowhere else — this repo has no git history to recover them from. If any of those values aren't saved elsewhere (a password manager, the Render dashboard's own env var storage, etc.), they need to be treated as lost, not just rotated as a precaution.

@@ -1,0 +1,54 @@
+# Core web stack.
+# fastapi/pydantic/langchain were upgraded together in an earlier pass
+# because google-genai requires pydantic>=2.0.0 at every version ever
+# published — it can never coexist with the pydantic<2 the original pins
+# required. See CLAUDE.md.
+fastapi==0.141.1
+pydantic==2.13.4
+pydantic-settings==2.15.0
+uvicorn==0.22.0
+python-multipart==0.0.32
+python-dotenv==1.0.1
+
+# GenAI. google-genai is the only ML/AI runtime dependency now — embeddings
+# and generation both go through it (app/genai/embeddings.py, rag.py).
+#
+# REMOVED in the Tier 4 efficiency pass, do not re-add casually:
+#   sentence-transformers / torch / transformers  (~2-3GB, pulled a ~250MB
+#       model download at runtime and re-embedded all 10k cases at every
+#       startup — replaced by precomputed Gemini embeddings, see
+#       scripts/precompute_case_embeddings.py)
+#   faiss-cpu + langchain-community  (a FAISS index build per request cost
+#       more than the brute-force numpy matmul that replaced it, for
+#       documents that chunk into tens of pieces)
+#   nltk  (its lemmatize/stopword preprocessing predates embedding models
+#       and actively degrades them)
+google-genai==2.17.0
+numpy==1.26.4
+# Only the text splitter is used — NOT the langchain meta-package, which
+# drags in langchain-core/langgraph/langsmith for one pure-python class.
+langchain-text-splitters==1.1.2
+PyPDF2==3.0.1
+deep-translator==1.10.0
+
+# Firebase / storage / email — app/auth, app/documents, app/drafts
+firebase-admin==7.5.0
+requests==2.34.2
+
+# Indian Kanoon case search (app/genai/kanoon.py). httpx rather than the
+# `requests` above because this one is on the async request path — a
+# blocking call there freezes the whole event loop, not just one request.
+# Also still used by the test suite via fastapi's TestClient.
+httpx==0.28.1
+
+# Document generation — app/drafts convertFile
+reportlab==5.0.0
+python-docx==1.2.0
+
+# Test-only, used by tests/
+pytest==9.1.1
+
+# Build-time only — scripts/build_case_dataset.py reads the source dataset's
+# parquet metadata. Not imported by the app at runtime; safe to omit from a
+# deploy image if you're trimming it.
+pyarrow==25.0.0

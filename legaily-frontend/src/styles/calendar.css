@@ -1,0 +1,141 @@
+/* react-big-calendar theming.
+ *
+ * The library ships opinionated grey/blue defaults that clash with the rest
+ * of the app. Tailwind classes can't reach most of its internals, so this
+ * overrides the handful of rbc-* classes that actually show. Values mirror
+ * legaily-frontend/tailwind.config.js — keep them in step.
+ *   brand #ff512f · brand-to #f09819 · ink #5c5b5b · ink-muted #767370
+ */
+
+.rbc-calendar {
+  font-family: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  color: #5c5b5b;
+}
+
+/* Toolbar ---------------------------------------------------------------- */
+.rbc-toolbar {
+  margin-bottom: 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rbc-toolbar .rbc-toolbar-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: #000;
+}
+
+.rbc-toolbar button {
+  border: 1px solid rgba(154, 154, 154, 0.4);
+  border-radius: 9999px;
+  padding: 4px 14px;
+  font-size: 13px;
+  color: #5c5b5b;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+}
+
+.rbc-toolbar button:hover,
+.rbc-toolbar button:focus {
+  border-color: #ff512f;
+  color: #ff512f;
+  background-color: rgba(255, 81, 47, 0.05);
+}
+
+.rbc-toolbar button.rbc-active,
+.rbc-toolbar button.rbc-active:hover,
+.rbc-toolbar button.rbc-active:focus {
+  background-image: linear-gradient(90deg, #ff512f 0%, #f09819 100%);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* Grid ------------------------------------------------------------------- */
+.rbc-month-view,
+.rbc-time-view {
+  border: 1px solid rgba(154, 154, 154, 0.25);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.rbc-header {
+  padding: 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #767370;
+  border-bottom: 1px solid rgba(154, 154, 154, 0.25);
+}
+
+.rbc-month-row + .rbc-month-row,
+.rbc-day-bg + .rbc-day-bg,
+.rbc-header + .rbc-header {
+  border-color: rgba(154, 154, 154, 0.18);
+}
+
+.rbc-off-range-bg {
+  background-color: rgba(154, 154, 154, 0.06);
+}
+
+/* "Today" is the one cell that should be findable at a glance. */
+.rbc-today {
+  background-color: rgba(255, 81, 47, 0.08);
+}
+
+.rbc-date-cell {
+  padding: 4px 8px 0 0;
+  font-size: 12px;
+}
+
+.rbc-date-cell.rbc-now {
+  font-weight: 700;
+  color: #ff512f;
+}
+
+/* Events ----------------------------------------------------------------- */
+/* Colour carries the source: brand gradient for the app's own hearings,
+ * a muted slate for events pulled from the user's Google Calendar, so a
+ * crowded month view still says which is which without a legend hunt. */
+.rbc-event {
+  border: none;
+  border-radius: 8px;
+  padding: 2px 6px;
+  font-size: 12px;
+  background-image: linear-gradient(90deg, #ff512f 0%, #f09819 100%);
+}
+
+.rbc-event.rbc-selected {
+  background-image: linear-gradient(90deg, #e6461f 0%, #d8880f 100%);
+}
+
+.rbc-event.legaily-event-google {
+  background-image: none;
+  background-color: #6b7280;
+}
+
+.rbc-event.legaily-event-google.rbc-selected {
+  background-color: #4b5563;
+}
+
+.rbc-show-more {
+  color: #ff512f;
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+}
+
+/* Week/day view ---------------------------------------------------------- */
+.rbc-time-content,
+.rbc-time-header-content,
+.rbc-timeslot-group {
+  border-color: rgba(154, 154, 154, 0.2);
+}
+
+.rbc-current-time-indicator {
+  background-color: #ff512f;
+  height: 2px;
+}
+
+.rbc-agenda-view table.rbc-agenda-table {
+  border-color: rgba(154, 154, 154, 0.25);
+}

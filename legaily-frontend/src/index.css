@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  /* The header nav scrolls horizontally on narrow viewports so the full
+     route list stays reachable, but the scrollbar itself renders as a
+     stray control next to the profile button. Hide the bar, keep the
+     scrolling. */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}

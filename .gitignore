@@ -1,0 +1,45 @@
+# --- Secrets. Never commit. ------------------------------------------------
+# Firebase service-account key.
+secret/
+# Backend env: GEMINI_API_KEY, INDIAN_KANOON_API_TOKEN, Gmail app password.
+legaily-backend-fastapi/.env
+# Frontend local overrides: REACT_APP_GOOGLE_CLIENT_ID.
+.env.local
+.env.*.local
+#
+# legaily-frontend/.env IS committed on purpose — it holds only the default
+# API URL (http://127.0.0.1:8080) and no secret. See CLAUDE.md.
+
+# --- Dependencies ----------------------------------------------------------
+node_modules/
+legaily-backend-fastapi/venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# --- Build output ----------------------------------------------------------
+legaily-frontend/build/
+*.egg-info/
+
+# --- Test / tooling caches -------------------------------------------------
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Generated artifacts ---------------------------------------------------
+# case_embeddings.npy is ~30MB and rebuildable:
+#   python -m scripts.precompute_case_embeddings
+# indian_court_cases.json is NOT ignored — it's source data the offline
+# fallback depends on, built from a CC-BY public dataset.
+*.npy
+
+# --- Logs ------------------------------------------------------------------
+*.log
+firebase-debug.log*
+
+# --- OS / editor -----------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
