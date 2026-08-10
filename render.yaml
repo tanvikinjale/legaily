@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: legaily-backend
+    env: python
+    region: oregon
+    plan: starter
+    # Monorepo: this file lives at the repo root (required for a Render
+    # Blueprint to be picked up at all), rootDir points build/start/env
+    # resolution at the actual backend. The previous render.yaml lived
+    # inside legaily-backend-fastapi/ itself, which is why it never worked
+    # as a Blueprint.
+    rootDir: legaily-backend-fastapi
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /
+    envVars:
+      # sync: false = "set the real value in the Render dashboard, not
+      # here" — never commit secrets to this file.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: EMAIL
+        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false
+      # Optional — /ask falls back to the local dataset without it (see
+      # app/genai/case_search.py). Still sync: false since it's a paid
+      # credential when present.
+      - key: INDIAN_KANOON_API_TOKEN
+        sync: false
+      # Path where Render's Secret Files feature writes the uploaded
+      # Firebase service-account JSON — see the deploy notes.
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-key.json
+      # app/core/guards.py only trusts X-Forwarded-For when this is set —
+      # Render is exactly the proxy setup the .env.example comment names
+      # as the intended case for it.
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      # Comma-separated frontend origin(s) allowed to call this API.
+      # Left unset here (defaults to "*" in app/core/config.py) because the
+      # Vercel URL isn't known until after that deploy — set this in the
+      # dashboard once it is.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.11.9"

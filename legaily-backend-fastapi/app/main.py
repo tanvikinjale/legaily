@@ -19,6 +19,7 @@ from app.cases.router import router as cases_router
 from app.core.errors import ApiError
 from app.documents.router import router as documents_router
 from app.drafts.router import router as drafts_router
+from app.core.config import settings
 from app.genai import kanoon
 from app.genai.router import router as genai_router
 from app.profile.router import router as profile_router
@@ -35,12 +36,13 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="legAily backend (unified)", lifespan=lifespan)
 
-# Matches the CORS config both legaily-backend-node and the top-level
-# legaily-backend-fastapi/main.py used — wide open. Not tightened here;
-# see migration/plan.md's "Decisions needed from you".
+# Wide open ("*") by default, matching both legaily-backend-node and the
+# original legaily-backend-fastapi/main.py — safe for local dev. In a real
+# deployment, CORS_ALLOWED_ORIGINS restricts this to the actual frontend
+# origin(s); see settings.cors_allowed_origins_list and render.yaml.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_allowed_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

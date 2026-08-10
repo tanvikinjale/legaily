@@ -97,5 +97,22 @@ class Settings(BaseSettings):
     # caller forge a new identity per request and bypass the limiter.
     trust_proxy_headers: bool = False
 
+    # Comma-separated list of origins allowed to call this API from a
+    # browser (app/main.py's CORSMiddleware). Defaults to "*" so local dev
+    # and pytest are unaffected — set this to the real deployed frontend
+    # origin(s) via an env var once known, rather than hardcoding a URL
+    # into source that would need a code change + redeploy every time it
+    # moves. See cors_allowed_origins_list below for the parsed form.
+    cors_allowed_origins: str = "*"
+
+    @property
+    def cors_allowed_origins_list(self) -> list[str]:
+        # A dashboard-set-but-empty env var (e.g. Render's "sync: false"
+        # left blank) reads as "" here, not as the unset default — without
+        # this, that would resolve to allow_origins=[] (deny every origin)
+        # instead of the intended "wide open until configured".
+        origins = [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
+        return origins or ["*"]
+
 
 settings = Settings()
