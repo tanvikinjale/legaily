@@ -3,7 +3,14 @@ services:
     name: legaily-backend
     env: python
     region: oregon
-    plan: starter
+    # Free tier: no cost, no credit card required to sign up, 750 hrs/mo.
+    # The tradeoff is that the service sleeps after 15 minutes of no
+    # traffic and takes ~30-60s to wake on the next request — already
+    # flagged in the deploy notes, but worth restating here: that's the
+    # free plan's normal behaviour, not a fallback edge case. Change to
+    # `starter` ($7/mo) for always-on hosting if the cold start becomes a
+    # problem.
+    plan: free
     # Monorepo: this file lives at the repo root (required for a Render
     # Blueprint to be picked up at all), rootDir points build/start/env
     # resolution at the actual backend. The previous render.yaml lived
