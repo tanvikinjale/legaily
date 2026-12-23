@@ -3,7 +3,7 @@
 Unlike app/genai's schemas these aren't ports of anything — this package is
 new, so the shapes are chosen rather than preserved.
 """
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -32,17 +32,34 @@ class CaseDetail(BaseModel):
 
 
 class ExplainRequest(BaseModel):
-    # Optional deep-translator target, same code set Docai.jsx already uses
-    # for /process_pdf/ (e.g. "hi", "mr", "ta").
+    # A key of rag.LANGUAGES. English when omitted.
     translation_language: Optional[str] = None
+
+
+class QuotedText(BaseModel):
+    quote: str
+
+
+class ExplainModelReply(BaseModel):
+    """Gemini's response_schema; `answer` first, see rag.parse_reply."""
+
+    answer: str
+    sources: List[QuotedText]
+
+
+class JudgmentSource(QuotedText):
+    status: Literal["verified", "not_found"]
+    # Index into text.split("\n\n"), so the reader can jump to it.
+    paragraph: Optional[int] = None
 
 
 class ExplainResponse(BaseModel):
     explanation: str
-    # Present only when translation_language was supplied and succeeded —
-    # matching /process_pdf/'s answer/translated_answer convention.
-    translated_explanation: Optional[str] = None
+    # The middle of the judgment was left out because it was too long.
     truncated: bool = False
+    sources: List[JudgmentSource] = []
+    # The profile role that set the style, or null for plain language.
+    written_for: Optional[str] = None
 
 
 class SavedCase(BaseModel):

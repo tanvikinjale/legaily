@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Loader2, Sparkles } from "lucide-react";
 import { api } from "../api/client";
@@ -37,6 +37,21 @@ const CaseDetail = () => {
   const [explanation, setExplanation] = useState(null);
   const [explaining, setExplaining] = useState(false);
   const [explainError, setExplainError] = useState("");
+  // Paragraph of the judgment a quoted passage was found in.
+  const [highlighted, setHighlighted] = useState(null);
+
+  // The server's paragraph numbers count this same split.
+  const paragraphs = useMemo(
+    () => (caseData?.text ? caseData.text.split("\n\n") : []),
+    [caseData]
+  );
+
+  const showInJudgment = (paragraph) => {
+    setHighlighted(paragraph);
+    document
+      .getElementById(`para-${paragraph}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
 
   const loadCase = useCallback(async () => {
     setLoading(true);
@@ -45,6 +60,7 @@ const CaseDetail = () => {
     // leaves the previous judgment's summary sitting under a new title.
     setExplanation(null);
     setExplainError("");
+    setHighlighted(null);
     try {
       const response = await api.get(`/api/cases/${tid}`);
       setCaseData(response.data);
@@ -132,7 +148,7 @@ const CaseDetail = () => {
                 ) : (
                   <Sparkles size={16} />
                 )}
-                {explaining ? "Explaining…" : "Explain in plain language"}
+                {explaining ? "Explaining…" : "Explain this judgment"}
               </button>
 
               <select
@@ -143,7 +159,7 @@ const CaseDetail = () => {
                 <option value="">In English</option>
                 {LANGUAGES.map(([code, name]) => (
                   <option key={code} value={code}>
-                    Translate to {name}
+                    In {name}
                   </option>
                 ))}
               </select>
@@ -171,14 +187,25 @@ const CaseDetail = () => {
                 internally; they stack below lg. */}
             <div className="mt-5 grid gap-5 lg:h-[62vh] lg:min-h-[420px] lg:grid-cols-2">
               <Panel title="Full judgment">
-                <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-ink">
-                  {caseData.text ||
+                <div className="flex flex-col gap-4 text-[14px] leading-relaxed text-ink">
+                  {paragraphs.length === 0 &&
                     "No judgment text was returned for this case."}
-                </p>
+                  {paragraphs.map((text, i) => (
+                    <p
+                      key={i}
+                      id={`para-${i}`}
+                      className={`whitespace-pre-wrap ${
+                        i === highlighted ? "rounded-[6px] bg-brand/10 ring-4 ring-brand/10" : ""
+                      }`}
+                    >
+                      {text}
+                    </p>
+                  ))}
+                </div>
               </Panel>
 
               <Panel
-                title="Simplified explanation"
+                title="Explanation"
                 footer={
                   explanation && (
                     // Not optional. A confidently wrong summary of a real
@@ -200,14 +227,33 @@ const CaseDetail = () => {
                   </div>
                 ) : explanation ? (
                   <>
-                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink">
-                      {explanation.translated_explanation ||
-                        explanation.explanation}
+                    <p
+                      dir="auto"
+                      className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink"
+                    >
+                      {explanation.explanation}
                     </p>
                     {explanation.truncated && (
                       <p className="mt-3 text-[13px] text-ink-muted">
-                        This judgment was too long to send in full — the
-                        explanation covers the earlier part of it only.
+                        This judgment is extremely long, so part of its middle
+                        was left out. The beginning and the decision at the end
+                        are covered.
+                      </p>
+                    )}
+                    <SourceList
+                      sources={explanation.sources}
+                      onShow={showInJudgment}
+                    />
+                    {explanation.written_for && (
+                      <p className="mt-4 text-[12px] text-ink-muted">
+                        Written for: {explanation.written_for}, from{" "}
+                        <Link
+                          to="/profile"
+                          className="font-semibold text-brand hover:underline"
+                        >
+                          your profile
+                        </Link>
+                        .
                       </p>
                     )}
                   </>
@@ -216,9 +262,9 @@ const CaseDetail = () => {
                     Choose a language if you want one, then select
                     <span className="font-semibold text-ink">
                       {" "}
-                      Explain in plain language{" "}
+                      Explain this judgment
                     </span>
-                    to get a summary of this judgment in everyday words.
+                    .
                   </p>
                 )}
               </Panel>
@@ -264,6 +310,39 @@ const Panel = ({ title, children, footer }) => (
     )}
   </div>
 );
+
+const SourceList = ({ sources, onShow }) => {
+  if (!sources || sources.length === 0) return null;
+  return (
+    <section className="mt-5 border-t border-ink-faint/25 pt-4">
+      <h3 className="text-[13px] font-semibold text-ink">From the judgment</h3>
+      <ul className="mt-3 flex flex-col gap-3">
+        {sources.map(({ quote, status, paragraph }, i) => (
+          <li key={i} className="rounded-[8px] border border-line p-3">
+            <blockquote dir="auto" className="text-[13px] text-ink">
+              “{quote}”
+            </blockquote>
+            <div className="mt-1.5 text-[12px]">
+              {status === "verified" ? (
+                <button
+                  onClick={() => onShow(paragraph)}
+                  className="font-semibold text-brand hover:underline"
+                >
+                  Show in the judgment
+                </button>
+              ) : (
+                <span className="text-red-600">
+                  Exact wording not found in the judgment. Don't rely on this
+                  quote.
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
 
 const CitationList = ({ title, cases }) => {
   if (!cases || cases.length === 0) return null;

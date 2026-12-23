@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends
 from app.auth.dependencies import get_current_user_id
 from app.cases import service
 from app.core.guards import RateLimitError
+from app.profile.service import role_of
 from app.cases.schemas import (
     CaseDetail,
     ExplainRequest,
@@ -51,5 +52,9 @@ async def get_case(tid: str):
 
 
 @router.post("/{tid}/explain", response_model=ExplainResponse, dependencies=[RateLimitError])
-async def explain(tid: str, payload: ExplainRequest = ExplainRequest()):
-    return await service.explain_case(tid, payload.translation_language)
+async def explain(
+    tid: str,
+    payload: ExplainRequest = ExplainRequest(),
+    user_id: str = Depends(get_current_user_id),
+):
+    return await service.explain_case(tid, payload.translation_language, await role_of(user_id))

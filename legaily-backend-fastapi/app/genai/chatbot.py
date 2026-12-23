@@ -16,7 +16,7 @@ Two deliberate choices:
 
   * **No Indian Kanoon lookup.** Grounding every message in live case law
     would cost Rs 0.50 a turn and turn a conversation into a bill. Users who
-    want real citations have Case Law Search, which is built for it and
+    want real citations have Case Search, which is built for it and
     links out to the judgments. This endpoint costs a Gemini call only.
 
 SAFETY: this is a legal-aid tool for people who may not have a lawyer, so

@@ -18,7 +18,7 @@ import io
 import logging
 import unicodedata
 from itertools import groupby
-from typing import List
+from typing import List, Optional
 
 from pypdf import PdfReader
 
@@ -71,6 +71,27 @@ def _contains(page: str, quote: str) -> bool:
 def _mostly_non_latin(text: str) -> bool:
     letters = [c for c in text if c.isalpha()]
     return sum(not c.isascii() for c in letters) > len(letters) / 2
+
+
+def find_quotes(text: str, quotes: List[str]) -> List[Optional[int]]:
+    """For text we already hold (a judgment): the index of the "\\n\\n"
+    separated paragraph each quote is in, or None if its wording isn't there.
+    A quote running over a paragraph break gets the paragraph it starts in."""
+    paragraphs = [_normalize(p) for p in text.split("\n\n")]
+
+    def find(quote: str) -> Optional[int]:
+        wanted = _normalize(quote)
+        if not wanted:
+            return None
+        for i, paragraph in enumerate(paragraphs):
+            if _contains(paragraph, wanted):
+                return i
+        for i in range(len(paragraphs) - 1):
+            if _contains(paragraphs[i] + paragraphs[i + 1], wanted):
+                return i
+        return None
+
+    return [find(q) for q in quotes]
 
 
 def check_quotes(pdf_bytes: bytes, passages: List[QuotedPassage]) -> List[DocumentSource]:

@@ -34,14 +34,14 @@ const Header = () => {
   // routing change, not a visual one. The Figma login frame shows this
   // same app nav, so the styling below is taken from there (node 37:525).
   //
-  // [label, path] rather than deriving the path from the label — "Case Law"
+  // [label, path] rather than deriving the path from the label — "Case Search"
   // lives at /available-documents, and slugifying the label would point the
   // link at a route that doesn't exist. Routes stay as they are so existing
   // links and bookmarks keep working.
   const navItems = [
     ["Home", "/"],
     ["Doc.AI", "/doc.ai"],
-    ["Case Law", "/available-documents"],
+    ["Case Search", "/available-documents"],
     ["Chatbot", "/query-page"],
     // "Judge View" and "Lawyer View" were the same feature split by a role
     // nothing checked; they are one "Share" screen now.

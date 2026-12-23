@@ -21,7 +21,9 @@ from app.genai import schemas as genai_schemas
 from app.genai import embeddings as embeddings_mod
 from app.genai import kanoon as kanoon_mod
 from app.genai import router as genai_router
+from app.genai import search_terms as search_terms_mod
 from app.main import app
+from app.profile import service as profile_service
 from app.profile.schemas import ROLES
 
 client = TestClient(app)
@@ -99,18 +101,62 @@ def test_ask_empty_query_returns_400_detail_shape_like_old_main():
     assert response.json() == {"detail": "No query provided"}
 
 
-def test_ask_returns_503_naming_both_fixes_when_no_source_is_available():
-    """No Indian Kanoon token AND no local embeddings artifact — the generic
-    500 handler would hide which half is broken."""
+def test_ask_503_is_readable_and_keeps_setup_details_in_the_log(caplog):
     missing = RuntimeError("case_embeddings.npy not found — run the script")
 
     with patch.object(genai_router, "search_cases", new=AsyncMock(side_effect=missing)):
         response = client.post("/ask", json={"query": "bail"})
 
     assert response.status_code == 503
-    detail = response.json()["detail"]
-    assert "INDIAN_KANOON_API_TOKEN" in detail
-    assert "case_embeddings.npy" in detail
+    assert response.json()["detail"] == (
+        "Case search is unavailable right now. Please try again later."
+    )
+    assert "INDIAN_KANOON_API_TOKEN" in caplog.text and "case_embeddings.npy" in caplog.text
+
+
+def test_ask_says_when_the_daily_limit_is_the_reason():
+    with patch.object(kanoon_mod, "is_configured", return_value=True), patch.object(
+        kanoon_mod, "search", new=AsyncMock(side_effect=kanoon_mod.KanoonBudgetError("cap"))
+    ), patch.object(
+        case_search_mod, "search_local_cases", new=AsyncMock(side_effect=RuntimeError("no npy"))
+    ):
+        response = client.post("/ask", json={"query": "bail"})
+
+    assert response.status_code == 503
+    assert "limit" in response.json()["detail"] and "tomorrow" in response.json()["detail"]
+
+
+SUGGESTIONS = {
+    "suggestions": [
+        {"terms": "unlawful eviction tenant", "meaning": "Eviction without following the law"},
+        {"terms": " ", "meaning": "blank"},
+    ]
+}
+
+
+def test_suggest_turns_a_description_into_searches_without_searching():
+    with patch.object(
+        search_terms_mod, "generate_content", new=AsyncMock(return_value=json.dumps(SUGGESTIONS))
+    ), patch.object(kanoon_mod, "search", new=AsyncMock()) as paid_search:
+        response = client.post("/ask/suggest", json={"query": "my landlord threw me out"})
+
+    assert response.json() == {"suggestions": SUGGESTIONS["suggestions"][:1]}
+    paid_search.assert_not_awaited()
+
+
+@pytest.mark.parametrize("text", ["  ", "x" * 1001])
+def test_suggest_rejects_blank_or_very_long_text(text):
+    with patch.object(search_terms_mod, "generate_content", new=AsyncMock()) as gen:
+        assert client.post("/ask/suggest", json={"query": text}).status_code == 400
+    gen.assert_not_awaited()
+
+
+def test_suggest_failure_is_a_readable_503():
+    with patch.object(
+        search_terms_mod, "generate_content", new=AsyncMock(side_effect=RuntimeError("x"))
+    ):
+        response = client.post("/ask/suggest", json={"query": "bail"})
+    assert response.status_code == 503 and "still search" in response.json()["detail"]
 
 
 def test_ask_missing_query_field_returns_422_like_old_main():
@@ -515,7 +561,7 @@ CHAT_JSON = json.dumps(
 @pytest.fixture(autouse=True)
 def profile():
     """Stands in for Firestore, which the route reads the user's role from."""
-    with patch.object(genai_router, "get_profile", return_value={"role": ""}) as mock:
+    with patch.object(profile_service, "get_profile", return_value={"role": ""}) as mock:
         yield mock
 
 

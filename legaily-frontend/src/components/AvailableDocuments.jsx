@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ExternalLink, Loader2, Star } from "lucide-react";
+import { ExternalLink, Lightbulb, Loader2, Star } from "lucide-react";
 import { api } from "../api/client";
+import { describeError } from "../api/errors";
 import { useAuth } from "../auth/AuthContext";
 
 // Indian Kanoon's `doctypes` filter values, from
@@ -68,6 +69,11 @@ const readRecent = () => {
   }
 };
 
+// The last search, kept so that "Back to search" from a judgment shows it
+// again. In memory only: it's gone on refresh, and never shown to another
+// user, because what someone searches for here can be sensitive.
+let lastSearch = null;
+
 // <input type="date"> gives YYYY-MM-DD; Indian Kanoon wants DD-MM-YYYY.
 const toKanoonDate = (value) => {
   if (!value) return undefined;
@@ -87,15 +93,28 @@ const formatDate = (value) => {
 // while QueryPage.jsx exported another one, which made it easy to edit the
 // wrong file. Internal identifier only; the default export is unchanged.
 const AvailableDocuments = () => {
-  const [query, setQuery] = useState("");
-  const [court, setCourt] = useState("");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
+  const userId = useAuth().user?.uid;
+  const [restored] = useState(() =>
+    lastSearch?.userId === userId ? lastSearch : null
+  );
 
-  const [results, setResults] = useState([]);
-  const [found, setFound] = useState(0);
-  const [pagenum, setPagenum] = useState(0);
-  const [searched, setSearched] = useState(false);
+  const [query, setQuery] = useState(restored?.active.query ?? "");
+  const [court, setCourt] = useState(restored?.active.court ?? "");
+  const [fromDate, setFromDate] = useState(restored?.active.fromDate ?? "");
+  const [toDate, setToDate] = useState(restored?.active.toDate ?? "");
+
+  // What the results on screen were searched with. The fields above may have
+  // been edited since, so "Load more" must use this, not them.
+  const [active, setActive] = useState(restored?.active ?? null);
+  const [results, setResults] = useState(restored?.results ?? []);
+  const [found, setFound] = useState(restored?.found ?? 0);
+  const [pagenum, setPagenum] = useState(restored?.pagenum ?? 0);
+  const [searched, setSearched] = useState(Boolean(restored));
+  // Only the newest request may write results.
+  const requestId = useRef(0);
+
+  const [suggestions, setSuggestions] = useState(null);
+  const [suggesting, setSuggesting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
@@ -104,9 +123,20 @@ const AvailableDocuments = () => {
   const [saved, setSaved] = useState([]);
   const [showSaved, setShowSaved] = useState(false);
 
-  // Saved cases are hidden entirely when signed out, since they can't work
-  // without a user to hang them off.
-  const userId = useAuth().user?.uid;
+  useEffect(() => {
+    if (searched && active) {
+      lastSearch = { userId, active, results, found, pagenum };
+    }
+  }, [userId, active, results, found, pagenum, searched]);
+
+  // Coming back from a judgment, return to the result it was opened from.
+  useEffect(() => {
+    if (restored?.opened) {
+      document
+        .getElementById(`case-${restored.opened}`)
+        ?.scrollIntoView({ block: "center" });
+    }
+  }, [restored]);
 
   const loadSaved = useCallback(async () => {
     if (!userId) {
@@ -144,15 +174,19 @@ const AvailableDocuments = () => {
   // `overrides` lets a recent-search chip or an example query run without
   // waiting for the state it just set to land.
   const runSearch = async (overrides = {}, page = 0) => {
-    const active = { query, court, fromDate, toDate, ...overrides };
+    const search =
+      page > 0 ? active : { query, court, fromDate, toDate, ...overrides };
 
-    if (!active.query.trim()) {
-      setError("Please enter a valid query.");
+    if (!search.query.trim()) {
+      setError("Please type something to search for.");
       return;
     }
+    const id = ++requestId.current;
 
     if (page === 0) {
       setLoading(true);
+      setLoadingMore(false);
+      setSuggestions(null);
     } else {
       setLoadingMore(true);
     }
@@ -161,24 +195,49 @@ const AvailableDocuments = () => {
 
     try {
       const response = await api.post("/ask", {
-        query: active.query,
-        doctypes: active.court || undefined,
-        fromdate: toKanoonDate(active.fromDate),
-        todate: toKanoonDate(active.toDate),
+        query: search.query,
+        doctypes: search.court || undefined,
+        fromdate: toKanoonDate(search.fromDate),
+        todate: toKanoonDate(search.toDate),
         pagenum: page,
       });
+      if (id !== requestId.current) return;
       const cases = response.data.cases || [];
+      if (page > 0 && cases.length === 0) {
+        setError("No more results could be loaded right now.");
+        setLoadingMore(false);
+        return;
+      }
+      setActive(search);
       // Append on "Load more", replace on a fresh search.
       setResults((prev) => (page === 0 ? cases : [...prev, ...cases]));
       setFound(response.data.found || 0);
       setPagenum(page);
       setSearched(true);
-      if (page === 0) rememberSearch(active);
+      if (page === 0) rememberSearch(search);
     } catch (err) {
-      setError("Failed to fetch results. Please try again.");
+      if (id !== requestId.current) return;
+      setError(describeError(err, "Something went wrong with the search. Please try again."));
     }
     setLoading(false);
     setLoadingMore(false);
+  };
+
+  const suggestTerms = async () => {
+    if (!query.trim()) {
+      setError("Describe your problem in the search box first.");
+      return;
+    }
+    setSuggesting(true);
+    setSuggestions(null);
+    setError("");
+    try {
+      const { data } = await api.post("/ask/suggest", { query });
+      setSuggestions(data.suggestions);
+    } catch (err) {
+      setError(describeError(err, "Couldn't get suggestions. You can still search."));
+    }
+    setSuggesting(false);
   };
 
   const applyAndSearch = (entry) => {
@@ -235,17 +294,18 @@ const AvailableDocuments = () => {
 
       <div className="relative mx-auto max-w-3xl px-6 ">
         <h1 className="text-center text-[30px] font-bold text-black">
-          Case <span className="text-brand">Law</span> Search
+          Case <span className="text-brand">Search</span>
         </h1>
         <p className="mt-1 text-center text-[15px] text-ink-muted">
-          Search Indian case law by keyword, court and date.
+          Search Indian court judgments by keyword, court and date.
         </p>
 
         <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
           <input
             type="text"
             className="h-[48px] w-full rounded-[20px] border-2 border-brand px-5 text-[15px] text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-brand sm:max-w-[477px]"
-            placeholder="Enter your Query"
+            placeholder="Search terms, or describe your problem"
+            aria-label="Search terms, or describe your problem"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && runSearch()}
@@ -256,9 +316,62 @@ const AvailableDocuments = () => {
             disabled={loading}
           >
             {loading && <Loader2 className="animate-spin" size={16} />}
-            {loading ? "Searching..." : "Submit"}
+            {loading ? "Searching..." : "Search"}
           </button>
         </div>
+
+        <div className="mt-3 flex justify-center">
+          <button
+            onClick={suggestTerms}
+            disabled={suggesting || loading}
+            className="flex items-center gap-1.5 text-[13px] font-semibold text-brand hover:underline disabled:cursor-wait disabled:opacity-60"
+          >
+            {suggesting ? (
+              <Loader2 className="animate-spin" size={14} />
+            ) : (
+              <Lightbulb size={14} />
+            )}
+            {suggesting
+              ? "Finding legal terms…"
+              : "Not sure of the legal words? Get suggestions"}
+          </button>
+        </div>
+
+        {suggestions && (
+          <div className="mt-4 rounded-[14px] bg-brand/5 p-4">
+            {suggestions.length === 0 ? (
+              <p className="text-center text-[13px] text-ink-muted">
+                No suggestions for that. Try describing the legal problem in a
+                sentence.
+              </p>
+            ) : (
+              <>
+                <p className="text-[13px] text-ink-muted">
+                  Suggested by AI. Choose one to search for it:
+                </p>
+                <ul className="mt-2 flex flex-col gap-2">
+                  {suggestions.map(({ terms, meaning }) => (
+                    <li key={terms}>
+                      <button
+                        onClick={() =>
+                          applyAndSearch({ query: terms, court, fromDate, toDate })
+                        }
+                        className="w-full rounded-[10px] bg-white px-3 py-2 text-left hover:ring-1 hover:ring-brand"
+                      >
+                        <span className="block text-[14px] font-semibold text-ink">
+                          {terms}
+                        </span>
+                        <span dir="auto" className="block text-[13px] text-ink-muted">
+                          {meaning}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
           <select
@@ -430,7 +543,15 @@ const ResultCard = ({ result, canSave, isSaved, onToggleSave }) => {
   const readable = result.source !== "local" && result.case_id;
 
   return (
-    <div className="rounded-[20px] border border-ink-faint/25 bg-white p-5 shadow-brand-card">
+    <div
+      id={`case-${result.case_id}`}
+      onClick={(e) => {
+        if (lastSearch && e.target.closest('a[href^="/case/"]')) {
+          lastSearch.opened = result.case_id;
+        }
+      }}
+      className="rounded-[20px] border border-ink-faint/25 bg-white p-5 shadow-brand-card"
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="mb-1 text-[13px] font-semibold text-ink-muted">
@@ -475,7 +596,7 @@ const ResultCard = ({ result, canSave, isSaved, onToggleSave }) => {
             to={`/case/${result.case_id}`}
             className="text-[13px] font-semibold text-brand hover:underline"
           >
-            Read &amp; explain
+            Read and explain
           </Link>
         )}
         {result.url && (

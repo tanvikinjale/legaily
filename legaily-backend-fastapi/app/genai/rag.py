@@ -30,9 +30,11 @@ import asyncio
 import io
 import json
 import logging
-from typing import Optional
+from typing import Optional, TypeVar
 
+from google.genai import errors as genai_errors
 from google.genai import types
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
@@ -42,6 +44,8 @@ from app.genai.embeddings import get_client
 from app.genai.schemas import DocumentModelReply, DocumentReply
 
 logger = logging.getLogger(__name__)
+
+Reply = TypeVar("Reply", bound=BaseModel)
 
 PDF_MIME = "application/pdf"
 
@@ -135,7 +139,7 @@ _TRANSLATE_INSTRUCTION = """You are a professional legal translator. Translate t
 
 TASKS = {"ask": _DOCUMENT_INSTRUCTION, "translate": _TRANSLATE_INSTRUCTION}
 
-_TRUNCATED_NOTE = (
+TRUNCATED_NOTE = (
     "\n\n[This stops here because the result was too long to finish. "
     "The rest of the document is NOT covered above.]"
 )
@@ -145,6 +149,17 @@ def looks_like_pdf(data: bytes) -> bool:
     # The magic number, not the client-supplied content type, which the
     # browser derives from the file extension.
     return data[:1024].lstrip().startswith(b"%PDF-")
+
+
+def outage_message(exc: Exception) -> Optional[str]:
+    """What to tell the user when Gemini itself is the problem, else None.
+    Send it with a 503: a 429 from us would say THEY sent too many requests."""
+    code = getattr(exc, "code", None) if isinstance(exc, genai_errors.APIError) else None
+    if code == 429:
+        return "The AI service has reached its usage limit for now. Please try again later."
+    if code == 503:
+        return "The AI service is busy right now. Please try again in a minute."
+    return None
 
 
 async def generate_content(
@@ -219,14 +234,15 @@ async def _delete_quietly(name: str) -> None:
         logger.warning("Could not delete uploaded file %s: %s", name, exc)
 
 
-def _parse_reply(raw: str) -> DocumentModelReply:
-    """Read the JSON reply, rescuing the answer from one cut off mid-way."""
-    if not raw.endswith(_TRUNCATED_NOTE):
-        return DocumentModelReply.model_validate_json(raw)
+def parse_reply(raw: str, model: type[Reply]) -> Reply:
+    """Read a JSON reply with `answer` first and `sources` second, rescuing the
+    answer from one cut off mid-way."""
+    if not raw.endswith(TRUNCATED_NOTE):
+        return model.model_validate_json(raw)
 
     # `answer` is the first field, so its text runs from the first quote after
     # the key to the closing quote, or to wherever the output stopped.
-    partial = raw.removesuffix(_TRUNCATED_NOTE)
+    partial = raw.removesuffix(TRUNCATED_NOTE)
     start = partial.index('"', partial.index('"answer"') + len('"answer"'))
     try:
         answer, _ = json.JSONDecoder(strict=False).raw_decode(partial, start)
@@ -241,7 +257,7 @@ def _parse_reply(raw: str) -> DocumentModelReply:
                 continue
         else:
             raise
-    return DocumentModelReply(answer=answer + _TRUNCATED_NOTE, sources=[])
+    return model(answer=answer + TRUNCATED_NOTE, sources=[])
 
 
 async def answer_about_document(
@@ -278,7 +294,7 @@ async def answer_about_document(
         text = await generate_content(
             [document, query],
             system_instruction=instruction,
-            truncated_note=_TRUNCATED_NOTE,
+            truncated_note=TRUNCATED_NOTE,
             response_schema=DocumentModelReply if task == "ask" else None,
         )
     finally:
@@ -287,7 +303,7 @@ async def answer_about_document(
 
     if task == "translate":
         return DocumentReply(answer=strip_markdown(text or ""))
-    reply = _parse_reply(text or "")
+    reply = parse_reply(text or "", DocumentModelReply)
     return DocumentReply(
         answer=strip_markdown(reply.answer),
         sources=await run_in_threadpool(check_quotes, pdf_bytes, reply.sources),

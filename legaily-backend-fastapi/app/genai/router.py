@@ -12,19 +12,17 @@ here needs a thread offload. That used to matter: a blocking PyPDF2 or
 deep-translator call on the event loop took the whole server down during
 live testing. Keep anything new that blocks off the loop.
 """
-import asyncio
 import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from google.genai import errors as genai_errors
-from starlette.concurrency import run_in_threadpool
 
 from app.auth.dependencies import get_current_user_id
 from app.core.guards import RateLimitDetail
 from app.genai import chatbot
-from app.genai.case_search import search_cases
+from app.genai.case_search import SearchLimitReached, search_cases
 from app.genai.rag import (
     AUDIENCES,
     LANGUAGES,
@@ -32,9 +30,11 @@ from app.genai.rag import (
     TASKS,
     answer_about_document,
     looks_like_pdf,
+    outage_message,
 )
+from app.genai.search_terms import MAX_DESCRIPTION, SearchSuggestions, suggest
 from app.genai.schemas import ChatReply, ChatRequest, QueryModel
-from app.profile.service import get_profile
+from app.profile.service import role_of
 
 logger = logging.getLogger(__name__)
 
@@ -56,32 +56,43 @@ async def ask(query: QueryModel):
             todate=query.todate,
             pagenum=query.pagenum,
         )
-    except RuntimeError as exc:
-        # Both sources are unavailable: no Indian Kanoon token (or it
-        # failed) AND the local fallback's embeddings artifact is missing.
-        # Worth a specific 503 naming both fixes — the generic 500 handler
-        # would swallow the message and leave you guessing which half broke.
-        logger.error("Case search unavailable: %s", exc)
+    except SearchLimitReached as exc:
         raise HTTPException(
             status_code=503,
-            detail=(
-                "Case search is unavailable. Set INDIAN_KANOON_API_TOKEN to use "
-                f"live search, or build the offline fallback: {exc}"
-            ),
+            detail="Today's search limit has been reached. Please try again tomorrow.",
+        ) from exc
+    except RuntimeError as exc:
+        # Both sources are unavailable: no Indian Kanoon token (or it failed)
+        # AND no local embeddings. The log names the fix; the user can't act
+        # on it, so they get the plain version.
+        logger.error("Case search unavailable. Check INDIAN_KANOON_API_TOKEN, or: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Case search is unavailable right now. Please try again later.",
         ) from exc
 
     return {"cases": cases, "found": found, "pagenum": query.pagenum}
 
 
-async def _role_of(user_id: str) -> str:
-    """The user's profile role. It only sets the answer's style, so a slow or
-    failed lookup falls back to plain language rather than failing the request."""
+@router.post("/ask/suggest", response_model=SearchSuggestions, dependencies=[RateLimitDetail])
+async def suggest_searches(query: QueryModel):
+    """Legal search terms for a problem described in everyday words."""
+    text = query.query.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Please describe your problem first.")
+    if len(text) > MAX_DESCRIPTION:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Please keep the description under {MAX_DESCRIPTION} characters.",
+        )
     try:
-        profile = await asyncio.wait_for(run_in_threadpool(get_profile, user_id), timeout=5)
-        return profile["role"]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not read the role of the user: %s", type(exc).__name__)
-        return ""
+        return await suggest(text)
+    except Exception as exc:
+        logger.error("Search suggestions failed: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=outage_message(exc) or "Suggestions are unavailable right now. You can still search.",
+        ) from exc
 
 
 @router.post("/chatbot", response_model=ChatReply, dependencies=[RateLimitDetail])
@@ -97,7 +108,7 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         raise HTTPException(status_code=400, detail="No message provided")
 
     try:
-        role = await _role_of(user_id)
+        role = await role_of(user_id)
         return await chatbot.answer(payload.user_message, payload.history, role)
     except Exception as exc:
         logger.error(f"Chatbot error: {exc}")
@@ -155,7 +166,7 @@ async def process_pdf(
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     try:
-        role = await _role_of(user_id) if task == "ask" else ""
+        role = await role_of(user_id) if task == "ask" else ""
         reply = await answer_about_document(contents, query, language, task, role)
     except genai_errors.APIError as exc:
         # A 400 from Gemini on a well-formed request means it couldn't read
@@ -170,18 +181,8 @@ async def process_pdf(
                 ),
             ) from exc
         logger.error(f"Error processing request: {exc}")
-        # Gemini's own limits, not ours: a 429 from here would tell the user
-        # that THEY had sent too many requests.
-        if exc.code == 429:
-            raise HTTPException(
-                status_code=503,
-                detail="Doc.AI has reached its usage limit for now. Please try again later.",
-            ) from exc
-        if exc.code == 503:
-            raise HTTPException(
-                status_code=503,
-                detail="The AI service is busy right now. Please try again in a minute.",
-            ) from exc
+        if message := outage_message(exc):
+            raise HTTPException(status_code=503, detail=message) from exc
         raise HTTPException(status_code=500, detail="Internal Server Error") from exc
     except Exception as e:
         logger.error(f"Error processing request: {e}")

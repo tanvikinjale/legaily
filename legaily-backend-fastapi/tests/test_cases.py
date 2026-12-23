@@ -1,20 +1,24 @@
 """Tests for /api/cases/* — judgment reading, plain-language explanation,
 and saved cases.
 
-Indian Kanoon, Gemini, GoogleTranslator and Firestore are all mocked, so
+Indian Kanoon, Gemini and Firestore are all mocked, so
 this suite needs no token, no credentials and no network — and, importantly,
 never spends a paisa of the prepaid balance.
 """
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
 
 from app.cases import service
 from app.core import guards
 from app.genai import kanoon as kanoon_mod
 from app.main import app
+from app.profile import service as profile_service
+from app.profile.schemas import ROLES
 
 client = TestClient(app)
 pytestmark = pytest.mark.usefixtures("signed_in")
@@ -87,100 +91,109 @@ def test_get_case_surfaces_a_502_when_indian_kanoon_fails():
 
 # --- POST /api/cases/{tid}/explain -----------------------------------------
 
-def test_explain_generates_a_plain_language_summary():
-    tokened, fetch = _configured(return_value=CASE)
+@pytest.fixture(autouse=True)
+def profile():
+    """Stands in for Firestore, which the explainer reads the role from."""
+    with patch.object(profile_service, "get_profile", return_value={"role": ""}) as mock:
+        yield mock
 
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(return_value="The court said X.")
-    ) as mock_llm:
-        response = client.post("/api/cases/1735402/explain", json={})
+
+def _gemini(answer="The court said X.", quotes=()):
+    raw = json.dumps({"answer": answer, "sources": [{"quote": q} for q in quotes]})
+    return patch.object(service, "generate_content", new=AsyncMock(return_value=raw))
+
+
+def _explain(case=CASE, gemini=None, **body):
+    tokened, fetch = _configured(return_value=case)
+    with tokened, fetch, gemini or _gemini() as llm:
+        return client.post("/api/cases/1735402/explain", json=body), llm
+
+
+def test_explain_generates_a_plain_language_summary():
+    response, llm = _explain()
 
     assert response.status_code == 200
-    assert response.json()["explanation"] == "The court said X."
-    assert response.json()["truncated"] is False
+    assert response.json() == {
+        "explanation": "The court said X.", "truncated": False, "sources": [], "written_for": None,
+    }
     # The judgment text must actually reach the model.
-    assert "The appellant was arrested." in mock_llm.await_args[0][0]
+    assert llm.await_args.args[0][0] == CASE["text"]
 
 
 def test_explain_strips_markdown_the_model_emits_anyway():
-    """The prompt forbids Markdown, but the first live run came back with
-    "### 1. What the dispute was about" — and the UI renders plain text, so
-    the reader saw the hashes."""
-    tokened, fetch = _configured(return_value=CASE)
-
-    with tokened, fetch, patch.object(
-        service,
-        "generate_content",
-        new=AsyncMock(return_value="### 1. What happened\n**The court** held *this*."),
-    ):
-        response = client.post("/api/cases/1735402/explain", json={})
-
+    response, _ = _explain(gemini=_gemini("### 1. What happened\n**The court** held *this*."))
     assert response.json()["explanation"] == "1. What happened\nThe court held this."
 
 
-def test_explain_caches_so_a_second_read_is_free():
-    tokened, fetch = _configured(return_value=CASE)
-
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(return_value="Same answer.")
-    ) as mock_llm:
-        client.post("/api/cases/1735402/explain", json={})
-        client.post("/api/cases/1735402/explain", json={})
-
-    mock_llm.assert_awaited_once()
+def test_explain_checks_its_quotes_and_says_where_they_are():
+    response, _ = _explain(
+        gemini=_gemini(quotes=["the State is liable", "arrested. Held: the State", "The State is not liable"])
+    )
+    assert [(s["status"], s["paragraph"]) for s in response.json()["sources"]] == [
+        ("verified", 1), ("verified", 0), ("not_found", None),
+    ]
 
 
-def test_explain_reports_truncation_rather_than_hiding_it():
-    """A summary of two-thirds of a judgment shouldn't look complete."""
-    long_case = {**CASE, "text": "x" * (service.MAX_EXPLAIN_CHARS + 1)}
-    tokened, fetch = _configured(return_value=long_case)
+def test_explain_caches_per_language_and_role(profile):
+    with _gemini() as llm:
+        for role, language in [("", "en"), ("", "en"), ("", "hi"), ("Advocate", "en"), ("Other", "en")]:
+            profile.return_value = {"role": role}
+            _explain(gemini=patch.object(service, "generate_content", new=llm), translation_language=language)
+    assert llm.await_count == 3  # "Other" reads the same plain version as ""
 
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(return_value="Summary.")
-    ) as mock_llm:
-        response = client.post("/api/cases/1735402/explain", json={})
 
+def test_a_long_judgment_is_sent_whole():
+    """The first 60,000 characters used to be all that was sent, which cut
+    off the decision."""
+    text = "x" * 300_000 + "\n\nThe appeal is allowed."
+    response, llm = _explain(case={**CASE, "text": text})
+    assert llm.await_args.args[0][0] == text
+    assert response.json()["truncated"] is False
+
+
+def test_an_enormous_judgment_loses_its_middle_not_its_decision():
+    text = "START " + "x" * (service.MAX_EXPLAIN_CHARS + 10) + " The appeal is allowed."
+    response, llm = _explain(case={**CASE, "text": text})
+    sent = llm.await_args.args[0][0]
+    assert sent.startswith("START") and sent.endswith("The appeal is allowed.")
+    assert "left out here" in sent and len(sent) < service.MAX_EXPLAIN_CHARS + 200
     assert response.json()["truncated"] is True
-    assert len(mock_llm.await_args[0][0]) < len(long_case["text"]) + 2000
 
 
-def test_explain_translates_when_asked():
-    translator = MagicMock()
-    translator.translate.return_value = "न्यायालय ने कहा."
-    tokened, fetch = _configured(return_value=CASE)
+def test_explain_is_written_in_the_language_and_for_the_role(profile):
+    profile.return_value = {"role": "Advocate"}
+    response, llm = _explain(translation_language="hi")
 
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(return_value="The court said X.")
-    ), patch.object(service, "GoogleTranslator", return_value=translator):
-        response = client.post("/api/cases/1735402/explain", json={"translation_language": "hi"})
-
-    assert response.json()["translated_explanation"] == "न्यायालय ने कहा."
-    assert response.json()["explanation"] == "The court said X."
+    instruction = llm.await_args.kwargs["system_instruction"]
+    assert "in Hindi" in instruction and "Ratio" in instruction
+    assert "no legal training" not in instruction
+    assert response.json()["written_for"] == "Advocate"
+    profile.assert_called_once_with("user123")
 
 
-def test_explain_keeps_the_explanation_when_translation_fails():
-    tokened, fetch = _configured(return_value=CASE)
-
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(return_value="The court said X.")
-    ), patch.object(service, "GoogleTranslator", side_effect=Exception("translate down")):
-        response = client.post("/api/cases/1735402/explain", json={"translation_language": "hi"})
-
-    assert response.status_code == 200
-    assert response.json()["explanation"] == "The court said X."
-    assert response.json()["translated_explanation"] is None
+def test_explain_audiences_are_real_profile_roles():
+    assert set(service.AUDIENCES) <= set(ROLES)
 
 
-def test_explain_surfaces_502_when_gemini_fails():
-    tokened, fetch = _configured(return_value=CASE)
+def test_explain_rejects_an_unknown_language():
+    response, llm = _explain(translation_language="xx")
+    assert response.status_code == 400
+    llm.assert_not_awaited()
 
-    with tokened, fetch, patch.object(
-        service, "generate_content", new=AsyncMock(side_effect=RuntimeError("quota"))
-    ):
-        response = client.post("/api/cases/1735402/explain", json={})
 
-    assert response.status_code == 502
-    assert response.json() == {"error": "Could not generate an explanation right now."}
+@pytest.mark.parametrize(
+    "error,status,words",
+    [
+        (RuntimeError("x"), 502, "Could not generate an explanation right now."),
+        (genai_errors.APIError(503, {"error": {}}), 503, "busy"),
+        (genai_errors.APIError(429, {"error": {}}), 503, "usage limit"),
+    ],
+)
+def test_explain_failures_are_readable(error, status, words):
+    response, _ = _explain(
+        gemini=patch.object(service, "generate_content", new=AsyncMock(side_effect=error))
+    )
+    assert response.status_code == status and words in response.json()["error"]
 
 
 def test_explain_rejects_a_judgment_with_no_readable_text():

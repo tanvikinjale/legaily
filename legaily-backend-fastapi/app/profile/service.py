@@ -12,7 +12,10 @@ grants or withholds anything based on it. The caller's identity is verified
 typed about themselves. It exists to personalise wording, not to gate
 features; a permission would need a role assigned server-side.
 """
+import asyncio
 import logging
+
+from starlette.concurrency import run_in_threadpool
 
 from app.core.errors import ApiError
 from app.core.firebase import get_firestore_client
@@ -41,6 +44,18 @@ def get_profile(user_id: str) -> dict:
         "displayName": (data or {}).get("displayName", ""),
         "role": (data or {}).get("role", ""),
     }
+
+
+async def role_of(user_id: str) -> str:
+    """The user's role, for the style of an AI answer (Doc.AI, chatbot,
+    judgment explainer). A slow or failed lookup means plain language, not a
+    failed request."""
+    try:
+        profile = await asyncio.wait_for(run_in_threadpool(get_profile, user_id), timeout=5)
+        return profile["role"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not read the role of the user: %s", type(exc).__name__)
+        return ""
 
 
 def save_profile(user_id: str, display_name: str, role: str) -> dict:

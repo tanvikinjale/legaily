@@ -28,14 +28,14 @@ python-dotenv==1.0.1
 #       retrieval pipeline /process_pdf/ used to run. Summaries only ever
 #       saw four chunks, and scanned PDFs had no text to extract. Gemini now
 #       reads the whole PDF natively; see app/genai/rag.py)
+#   deep-translator  (Gemini writes in the target language itself. It
+#       rejected text over 5,000 characters, so long explanations silently
+#       came back in English)
 google-genai==2.17.0
 # Only looks up quoted passages in the PDF's own text (app/genai/citations.py).
 # NOT a return to extract-and-retrieve: Gemini still reads the PDF itself.
 pypdf==7.4.2
 numpy==1.26.4
-# Only the judgment explainer (app/cases/service.py) still uses this.
-# /process_pdf/ has Gemini answer in the target language directly instead.
-deep-translator==1.10.0
 
 # Firebase / storage / email — app/auth, app/documents, app/drafts
 firebase-admin==7.5.0
