@@ -9,8 +9,8 @@ also returned nothing for scanned PDFs, since PyPDF2 only reads a text layer
 and many Indian court papers are scans.
 
 Now the PDF itself goes to Gemini, which reads every page (text, layout and
-scanned images alike) within its context window. No extraction, chunking or
-embedding step remains, so `/process_pdf/` costs one generation call and no
+scanned images alike) within its context window. No chunking or embedding
+step remains (text is extracted only to check quotes, see citations.py), so `/process_pdf/` costs one generation call and no
 embed quota. That matters because the embed quota is shared with /ask's
 local fallback.
 
@@ -28,14 +28,18 @@ of this size, and much more useful than an answer built from four fragments.
 """
 import asyncio
 import io
+import json
 import logging
 from typing import Optional
 
 from google.genai import types
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.text import strip_markdown
+from app.genai.citations import check_quotes
 from app.genai.embeddings import get_client
+from app.genai.schemas import DocumentModelReply, DocumentReply
 
 logger = logging.getLogger(__name__)
 
@@ -72,15 +76,69 @@ LANGUAGES = {
     "ur": "Urdu",
 }
 
-_DOCUMENT_INSTRUCTION = """You are a legal assistant in Legaily, an Indian legal-aid application. The person has uploaded a document and is asking about it. They may have no legal training.
+# Who the answer is written for, by the role on the user's profile (values
+# from app/profile/schemas.ROLES). Style only: the accuracy rules below are the
+# same for everyone, and the role is self-declared, so it must never unlock
+# anything. Roles not listed here get the plain-language default.
+_DEFAULT_AUDIENCE = """The person may have no legal training.
+- Use plain, everyday words. Explain any legal term in brackets the first time you use it.
+- Where it helps, say what a clause means for them in practice."""
+
+AUDIENCES = {
+    "Advocate": """The person is an advocate.
+- Write as you would to a colleague: precise legal terms, no explanations of basic ones.
+- Refer to clause and paragraph numbers. Lead with obligations, liabilities, deadlines and conditions.
+- Point out ambiguous, missing or inconsistent terms where they bear on the request.
+- If asked to simplify, use everyday words after all. They may be preparing it for a client.""",
+    "Law student": """The person is a law student.
+- Use the correct legal terms, with a short explanation in brackets of any beyond the basics.
+- Refer to clause and paragraph numbers, and say briefly why a clause matters legally.
+- If asked to simplify, use everyday words.""",
+    "Court staff": """The person works in a court and knows its procedure.
+- Be brief and factual. Use procedural terms without explaining them.
+- Lead with the parties, case or document numbers, dates, deadlines and the relief or action sought, where the document has them.
+- If asked to simplify, use everyday words.""",
+}
+
+_DOCUMENT_INSTRUCTION = """You are a legal assistant in Legaily, an Indian legal-aid application. The person has uploaded a document and is asking about it.
+
+{audience}
+
+Whoever is asking:
 
 - Base your answer on the whole document. Do not answer from general knowledge where the document is silent. Say plainly that the document does not cover it.
 - When the request is to summarize, simplify or explain the document, cover all of it, start to finish, not just the opening pages.
-- Use plain, everyday words. Explain any legal term in brackets the first time you use it.
 - Quote figures, dates, names and deadlines exactly as the document states them.
 - Never invent a section number, case name or citation that is not in the document.
 - Write plain text only. No Markdown: no #, *, _ or backticks. Use short paragraphs, and lines starting with "- " for lists.
-- Write the entire answer in {language}."""
+- Write the entire answer in {language}.
+
+Fields:
+- answer: the reply itself.
+- sources: the passages your answer depends on most, at most 8, in the order you used them. Empty if the document does not cover the question.
+  - quote: one unbroken passage copied character for character, in the document's own language even when the answer is in another. A sentence or less. Never translate, correct, shorten or join passages.
+  - page: its page counted from the start of the file, first page = 1, whatever number is printed on it."""
+
+
+# Separate from the instruction above, which tells the model to use plain
+# words and explain legal terms: right for a summary, wrong for a translation
+# someone may rely on.
+_TRANSLATE_INSTRUCTION = """You are a professional legal translator. Translate the uploaded document into {language}.
+
+- Translate all of it, from the first line to the last, in the original order. Do not summarize, skip, simplify, explain or comment.
+- Keep the paragraph breaks, clause numbers and headings of the original.
+- Keep names, figures, dates, section numbers and citations exactly as written.
+- Keep the legal meaning precise. Where a legal term has no settled equivalent, translate it and give the original term in brackets.
+- Mark anything you cannot read as [illegible]. Never guess at it.
+- Copy text that is already in {language} unchanged.
+- Write plain text only, no Markdown. Output only the translation."""
+
+TASKS = {"ask": _DOCUMENT_INSTRUCTION, "translate": _TRANSLATE_INSTRUCTION}
+
+_TRUNCATED_NOTE = (
+    "\n\n[This stops here because the result was too long to finish. "
+    "The rest of the document is NOT covered above.]"
+)
 
 
 def looks_like_pdf(data: bytes) -> bool:
@@ -94,6 +152,7 @@ async def generate_content(
     *,
     system_instruction: str | None = None,
     response_schema=None,
+    truncated_note: str = "",
 ) -> str:
     """Single LLM call site for this backend. Route any future feature
     through here so provider/model changes stay in one place. Uses
@@ -107,6 +166,10 @@ async def generate_content(
     The chatbot needs a fixed four-field object, and asking for JSON in the
     prompt and parsing prose back out is markedly less reliable than letting
     the model constrain its own output.
+
+    `truncated_note` is appended when the model ran out of output tokens.
+    The API reports that only in finish_reason, so without it a half-finished
+    answer looks complete.
     """
     config = None
     if system_instruction or response_schema:
@@ -121,7 +184,12 @@ async def generate_content(
         contents=contents,
         config=config,
     )
-    return response.text
+    text = response.text
+    candidates = response.candidates or []
+    if truncated_note and candidates and candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
+        logger.warning("Model output hit the token limit")
+        text = (text or "") + truncated_note
+    return text
 
 
 async def _upload_pdf(pdf_bytes: bytes) -> types.File:
@@ -151,12 +219,50 @@ async def _delete_quietly(name: str) -> None:
         logger.warning("Could not delete uploaded file %s: %s", name, exc)
 
 
+def _parse_reply(raw: str) -> DocumentModelReply:
+    """Read the JSON reply, rescuing the answer from one cut off mid-way."""
+    if not raw.endswith(_TRUNCATED_NOTE):
+        return DocumentModelReply.model_validate_json(raw)
+
+    # `answer` is the first field, so its text runs from the first quote after
+    # the key to the closing quote, or to wherever the output stopped.
+    partial = raw.removesuffix(_TRUNCATED_NOTE)
+    start = partial.index('"', partial.index('"answer"') + len('"answer"'))
+    try:
+        answer, _ = json.JSONDecoder(strict=False).raw_decode(partial, start)
+    except ValueError:
+        # Stopped inside the string. Close it, dropping a half-written escape
+        # (at most "\\u" and three digits) if there is one.
+        for cut in range(6):
+            try:
+                answer = json.loads(partial[start : len(partial) - cut] + '"', strict=False)
+                break
+            except ValueError:
+                continue
+        else:
+            raise
+    return DocumentModelReply(answer=answer + _TRUNCATED_NOTE, sources=[])
+
+
 async def answer_about_document(
-    pdf_bytes: bytes, query: str, language: Optional[str] = None
-) -> str:
+    pdf_bytes: bytes,
+    query: str,
+    language: Optional[str] = None,
+    task: str = "ask",
+    role: str = "",
+) -> DocumentReply:
     """Answer `query` against the whole PDF, written in `language` (a key of
-    LANGUAGES; English when omitted). Plain text, Markdown stripped."""
-    instruction = _DOCUMENT_INSTRUCTION.format(language=LANGUAGES.get(language or "en", "English"))
+    LANGUAGES; English when omitted). Plain text, Markdown stripped.
+
+    `task` is a key of TASKS. "translate" needs no query of its own and has
+    no sources: it is the document. `role` is the user's profile role, which
+    sets the style of an "ask" answer (see AUDIENCES)."""
+    if task == "translate":
+        query = "Translate this document."
+    instruction = TASKS[task].format(
+        language=LANGUAGES.get(language or "en", "English"),
+        audience=AUDIENCES.get(role, _DEFAULT_AUDIENCE),
+    )
 
     uploaded_name = None
     try:
@@ -169,9 +275,20 @@ async def answer_about_document(
 
         # Document before question: Gemini's own guidance for long-context
         # prompts, and it measurably helps on long inputs.
-        text = await generate_content([document, query], system_instruction=instruction)
+        text = await generate_content(
+            [document, query],
+            system_instruction=instruction,
+            truncated_note=_TRUNCATED_NOTE,
+            response_schema=DocumentModelReply if task == "ask" else None,
+        )
     finally:
         if uploaded_name:
             await _delete_quietly(uploaded_name)
 
-    return strip_markdown(text or "")
+    if task == "translate":
+        return DocumentReply(answer=strip_markdown(text or ""))
+    reply = _parse_reply(text or "")
+    return DocumentReply(
+        answer=strip_markdown(reply.answer),
+        sources=await run_in_threadpool(check_quotes, pdf_bytes, reply.sources),
+    )

@@ -12,18 +12,29 @@ here needs a thread offload. That used to matter: a blocking PyPDF2 or
 deep-translator call on the event loop took the whole server down during
 live testing. Keep anything new that blocks off the loop.
 """
+import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from google.genai import errors as genai_errors
+from starlette.concurrency import run_in_threadpool
 
+from app.auth.dependencies import get_current_user_id
 from app.core.guards import RateLimitDetail
 from app.genai import chatbot
 from app.genai.case_search import search_cases
-from app.genai.rag import LANGUAGES, MAX_PDF_BYTES, answer_about_document, looks_like_pdf
+from app.genai.rag import (
+    AUDIENCES,
+    LANGUAGES,
+    MAX_PDF_BYTES,
+    TASKS,
+    answer_about_document,
+    looks_like_pdf,
+)
 from app.genai.schemas import ChatReply, ChatRequest, QueryModel
+from app.profile.service import get_profile
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +94,24 @@ async def chat(payload: ChatRequest):
         ) from exc
 
 
+async def _role_of(user_id: str) -> str:
+    """The user's profile role. It only sets the answer's style, so a slow or
+    failed lookup falls back to plain language rather than failing the request."""
+    try:
+        profile = await asyncio.wait_for(run_in_threadpool(get_profile, user_id), timeout=5)
+        return profile["role"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not read the role for a Doc.AI answer: %s", type(exc).__name__)
+        return ""
+
+
 @router.post("/process_pdf/", dependencies=[RateLimitDetail])
 async def process_pdf(
     file: UploadFile = File(...),
-    query: str = Form(...),
+    query: str = Form(""),
     translation_language: Optional[str] = Form(None),
+    task: str = Form("ask"),
+    user_id: str = Depends(get_current_user_id),
 ):
     """Answer a question about the WHOLE uploaded PDF (see app/genai/rag.py).
 
@@ -99,6 +123,13 @@ async def process_pdf(
     callers reading either one keep working: with a language, `answer` and
     `translated_answer` are the same text.
 
+    `task=translate` gives a faithful full translation and ignores `query`;
+    the default, `ask`, answers `query` in plain language.
+
+    `sources` lists the passages an answer rests on, each looked up in the
+    PDF (app/genai/citations.py). `written_for` is the profile role that set
+    the answer's style, or null for the plain-language default.
+
     Rate limited like the other Gemini routes. It was the only one that
     wasn't, and it now sends whole documents.
     """
@@ -107,7 +138,9 @@ async def process_pdf(
     language = (translation_language or "").strip() or None
     if language and language not in LANGUAGES:
         raise HTTPException(status_code=400, detail=f"Unsupported translation_language: {language}")
-    if not query.strip():
+    if task not in TASKS:
+        raise HTTPException(status_code=400, detail=f"Unsupported task: {task}")
+    if task == "ask" and not query.strip():
         raise HTTPException(status_code=400, detail="No query provided")
 
     contents = await file.read()
@@ -121,8 +154,9 @@ async def process_pdf(
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     try:
-        answer = await answer_about_document(contents, query, language)
-    except genai_errors.ClientError as exc:
+        role = await _role_of(user_id) if task == "ask" else ""
+        reply = await answer_about_document(contents, query, language, task, role)
+    except genai_errors.APIError as exc:
         # A 400 from Gemini on a well-formed request means it couldn't read
         # the document: damaged, encrypted, or past the 1,000-page limit.
         if exc.code == 400:
@@ -135,11 +169,27 @@ async def process_pdf(
                 ),
             ) from exc
         logger.error(f"Error processing request: {exc}")
+        # Gemini's own limits, not ours: a 429 from here would tell the user
+        # that THEY had sent too many requests.
+        if exc.code == 429:
+            raise HTTPException(
+                status_code=503,
+                detail="Doc.AI has reached its usage limit for now. Please try again later.",
+            ) from exc
+        if exc.code == 503:
+            raise HTTPException(
+                status_code=503,
+                detail="The AI service is busy right now. Please try again in a minute.",
+            ) from exc
         raise HTTPException(status_code=500, detail="Internal Server Error") from exc
     except Exception as e:
         logger.error(f"Error processing request: {e}")
         raise HTTPException(status_code=500, detail="Internal Server Error") from e
 
+    content = {
+        **reply.model_dump(),
+        "written_for": role if role in AUDIENCES else None,
+    }
     if language:
-        return JSONResponse(content={"answer": answer, "translated_answer": answer})
-    return JSONResponse(content={"answer": answer})
+        content["translated_answer"] = reply.answer
+    return JSONResponse(content=content)

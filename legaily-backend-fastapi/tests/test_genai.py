@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import guards
+from app.genai import rag as rag_mod
 from app.genai import case_search as case_search_mod
 from app.genai import chatbot as chatbot_mod
 from app.genai import schemas as genai_schemas
@@ -21,6 +22,7 @@ from app.genai import embeddings as embeddings_mod
 from app.genai import kanoon as kanoon_mod
 from app.genai import router as genai_router
 from app.main import app
+from app.profile.schemas import ROLES
 
 client = TestClient(app)
 pytestmark = pytest.mark.usefixtures("signed_in")
@@ -618,6 +620,17 @@ def test_chatbot_gemini_failure_returns_502():
 PDF = b"%PDF-1.4 fake"
 
 
+@pytest.fixture(autouse=True)
+def profile():
+    """Stands in for Firestore, which the route reads the user's role from."""
+    with patch.object(genai_router, "get_profile", return_value={"role": ""}) as mock:
+        yield mock
+
+
+def _reply(answer, sources=()):
+    return genai_schemas.DocumentReply(answer=answer, sources=list(sources))
+
+
 def _post_pdf(content=PDF, **form):
     return client.post(
         "/process_pdf/",
@@ -627,35 +640,145 @@ def _post_pdf(content=PDF, **form):
 
 
 def test_process_pdf_success_matches_old_main_shape():
-    mock = AsyncMock(return_value="This is the answer.")
+    mock = AsyncMock(return_value=_reply("This is the answer."))
     with patch.object(genai_router, "answer_about_document", new=mock):
         response = _post_pdf(query="What does this contract say?")
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "This is the answer."}
+    assert response.json() == {
+        "answer": "This is the answer.",
+        "sources": [],
+        "written_for": None,
+    }
     # The WHOLE document goes to the model, not a retrieved subset.
-    mock.assert_awaited_once_with(PDF, "What does this contract say?", None)
+    mock.assert_awaited_once_with(PDF, "What does this contract say?", None, "ask", "")
 
 
 def test_process_pdf_with_language_answers_in_that_language_under_both_keys():
     """Gemini writes the answer in the target language itself, replacing
     deep-translator. Both keys are kept so either reader keeps working."""
-    mock = AsyncMock(return_value="उत्तर")
+    mock = AsyncMock(return_value=_reply("उत्तर"))
     with patch.object(genai_router, "answer_about_document", new=mock):
         response = _post_pdf(query="q", translation_language="hi")
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "उत्तर", "translated_answer": "उत्तर"}
-    mock.assert_awaited_once_with(PDF, "q", "hi")
+    assert response.json()["answer"] == response.json()["translated_answer"] == "उत्तर"
+    mock.assert_awaited_once_with(PDF, "q", "hi", "ask", "")
 
 
 def test_process_pdf_blank_language_means_english():
-    mock = AsyncMock(return_value="answer")
+    mock = AsyncMock(return_value=_reply("answer"))
     with patch.object(genai_router, "answer_about_document", new=mock):
         response = _post_pdf(query="q", translation_language="")
 
-    assert response.json() == {"answer": "answer"}
-    mock.assert_awaited_once_with(PDF, "q", None)
+    assert "translated_answer" not in response.json()
+    mock.assert_awaited_once_with(PDF, "q", None, "ask", "")
+
+
+def test_process_pdf_translate_needs_no_query():
+    mock = AsyncMock(return_value=_reply("अनुवाद"))
+    with patch.object(genai_router, "answer_about_document", new=mock):
+        response = _post_pdf(task="translate", translation_language="hi")
+
+    assert response.status_code == 200
+    mock.assert_awaited_once_with(PDF, "", "hi", "translate", "")
+
+
+def test_process_pdf_rejects_a_blank_question_or_unknown_task():
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock()) as mock:
+        assert _post_pdf(query="  ").status_code == 400
+        assert _post_pdf(query="q", task="shred").status_code == 400
+    mock.assert_not_awaited()
+
+
+def test_translation_is_not_told_to_simplify():
+    """Sharing the plain-language instruction made "translations" that
+    explained and reworded the document."""
+    gen = AsyncMock(return_value="x")
+    with patch.object(rag_mod, "generate_content", new=gen):
+        asyncio.run(rag_mod.answer_about_document(PDF, "ignored question", "hi", "translate"))
+
+    instruction = gen.call_args.kwargs["system_instruction"]
+    assert "into Hindi" in instruction
+    assert "everyday words" not in instruction
+    assert "ignored question" not in str(gen.call_args.args)
+
+
+def _gemini_returning(text, reason="STOP"):
+    response = MagicMock(text=text)
+    response.candidates = [MagicMock(finish_reason=rag_mod.types.FinishReason(reason))]
+    gemini = MagicMock()
+    gemini.aio.models.generate_content = AsyncMock(return_value=response)
+    return patch.object(rag_mod, "get_client", return_value=gemini)
+
+
+def test_a_translation_cut_off_by_the_token_limit_says_so():
+    with _gemini_returning("First half", "MAX_TOKENS"):
+        reply = asyncio.run(rag_mod.answer_about_document(PDF, "", "hi", "translate"))
+    assert reply.answer.startswith("First half") and "NOT covered" in reply.answer
+
+    with _gemini_returning("All of it"):
+        reply = asyncio.run(rag_mod.answer_about_document(PDF, "", "hi", "translate"))
+    assert reply.answer == "All of it"
+
+
+@pytest.mark.parametrize(
+    "raw,kept",
+    [
+        ('{"answer": "First \\"half\\"', 'First "half"'),
+        ('{"answer": "First half\\', "First half"),
+        ('{"answer": "First half\\u09', "First half"),
+        ('{"answer": "All of it", "sources": [{"page": 1, "quo', "All of it"),
+    ],
+)
+def test_an_answer_cut_off_mid_json_is_rescued(raw, kept):
+    with _gemini_returning(raw, "MAX_TOKENS"):
+        reply = asyncio.run(rag_mod.answer_about_document(PDF, "Summarize"))
+
+    assert reply.answer.startswith(kept + "\n") and "NOT covered" in reply.answer
+    assert reply.sources == []
+
+
+@pytest.mark.parametrize(
+    "role,written_for,plain",
+    [("Advocate", "Advocate", False), ("Individual seeking legal help", None, True), ("", None, True)],
+)
+def test_the_answer_is_written_for_the_profile_role(profile, role, written_for, plain):
+    profile.return_value = {"role": role}
+    gen = AsyncMock(return_value='{"answer": "a", "sources": []}')
+    with patch.object(rag_mod, "generate_content", new=gen):
+        response = _post_pdf(query="q")
+
+    profile.assert_called_once_with("user123")  # from the token, not the request
+    assert response.json()["written_for"] == written_for
+    instruction = gen.await_args.kwargs["system_instruction"]
+    assert ("no legal training" in instruction) is plain
+    assert "Never invent a section number" in instruction  # same rules for everyone
+
+
+def test_every_audience_is_a_real_profile_role():
+    assert set(rag_mod.AUDIENCES) <= set(ROLES)
+
+
+@pytest.mark.parametrize(
+    "code,status,words",
+    [(429, 503, "usage limit"), (503, 503, "busy"), (500, 500, "Internal Server Error")],
+)
+def test_gemini_outages_are_explained(code, status, words):
+    error = genai_router.genai_errors.APIError(code, {"error": {"message": "x"}})
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock(side_effect=error)):
+        response = _post_pdf(query="q")
+
+    assert response.status_code == status
+    assert words in response.json()["detail"]
+
+
+def test_a_failed_role_lookup_still_answers(profile):
+    profile.side_effect = RuntimeError("Firestore is down")
+    mock = AsyncMock(return_value=_reply("answer"))
+    with patch.object(genai_router, "answer_about_document", new=mock):
+        assert _post_pdf(query="q").status_code == 200
+    mock.assert_awaited_once_with(PDF, "q", None, "ask", "")
 
 
 def test_process_pdf_rejects_unknown_language():
@@ -710,7 +833,7 @@ def test_process_pdf_unexpected_error_returns_500_detail_shape_like_old_main():
 
 
 def test_process_pdf_is_rate_limited():
-    with patch.object(genai_router, "answer_about_document", new=AsyncMock(return_value="a")):
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock(return_value=_reply("a"))):
         statuses = [_post_pdf(query="q").status_code for _ in range(guards.rate_limiter.max_requests + 1)]
 
     assert statuses[-1] == 429
@@ -719,9 +842,10 @@ def test_process_pdf_is_rate_limited():
 # --- rag.answer_about_document (Gemini mocked) -----------------------------
 
 def test_small_pdf_is_sent_inline_with_the_question():
-    from app.genai import rag as rag_mod
 
-    gen = AsyncMock(return_value="## Summary\n**Rent** is 5000")
+    gen = AsyncMock(
+        return_value=json.dumps({"answer": "## Summary\n**Rent** is 5000", "sources": []})
+    )
     with patch.object(rag_mod, "generate_content", new=gen), patch.object(rag_mod, "_upload_pdf") as up:
         result = asyncio.run(rag_mod.answer_about_document(PDF, "Summarize", "mr"))
 
@@ -731,11 +855,10 @@ def test_small_pdf_is_sent_inline_with_the_question():
     assert contents[0].inline_data.mime_type == "application/pdf"
     assert contents[1] == "Summarize"
     assert "Marathi" in gen.await_args.kwargs["system_instruction"]
-    assert result == "Summary\nRent is 5000"  # Markdown stripped
+    assert result.answer == "Summary\nRent is 5000"  # Markdown stripped
 
 
 def test_large_pdf_goes_through_files_api_and_is_deleted_afterwards():
-    from app.genai import rag as rag_mod
 
     uploaded = MagicMock(uri="https://files/abc")
     uploaded.name = "files/abc"

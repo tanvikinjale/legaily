@@ -51,3 +51,32 @@ class ChatReply(BaseModel):
     potential_charges: List[str] = []
     rights: List[str] = []
     next_steps: List[str] = []
+
+
+# --- /process_pdf/ ---------------------------------------------------------
+
+
+class QuotedPassage(BaseModel):
+    """What the model claims: a passage and the page it is on."""
+
+    page: int
+    quote: str
+
+
+class DocumentModelReply(BaseModel):
+    """Gemini's response_schema. `answer` comes first so that a reply cut off
+    by the token limit loses its sources, not its answer."""
+
+    answer: str
+    sources: List[QuotedPassage]
+
+
+class DocumentSource(QuotedPassage):
+    """A passage after app/genai/citations.py has looked for it."""
+
+    status: Literal["verified", "not_found", "unchecked"]
+
+
+class DocumentReply(BaseModel):
+    answer: str
+    sources: List[DocumentSource] = []

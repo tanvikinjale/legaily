@@ -29,6 +29,9 @@ python-dotenv==1.0.1
 #       saw four chunks, and scanned PDFs had no text to extract. Gemini now
 #       reads the whole PDF natively; see app/genai/rag.py)
 google-genai==2.17.0
+# Only looks up quoted passages in the PDF's own text (app/genai/citations.py).
+# NOT a return to extract-and-retrieve: Gemini still reads the PDF itself.
+pypdf==7.4.2
 numpy==1.26.4
 # Only the judgment explainer (app/cases/service.py) still uses this.
 # /process_pdf/ has Gemini answer in the target language directly instead.
