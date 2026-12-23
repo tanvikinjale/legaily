@@ -1,5 +1,4 @@
 import React, { useState, useCallback } from "react";
-import axios from "axios";
 import {
   Briefcase,
   ChevronDown,
@@ -12,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useDropzone } from "react-dropzone";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
 import { describeError } from "../api/errors";
 
 const LANGUAGES = [
@@ -103,8 +102,8 @@ const Docai = () => {
     formData.append("translation_language", language);
 
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}/process_pdf/`,
+      const response = await api.post(
+        "/process_pdf/",
         formData,
         {
           headers: { "Content-Type": "multipart/form-data" },
@@ -128,8 +127,8 @@ const Docai = () => {
     formData.append("query", question || "Summarize the document");
 
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}/process_pdf/`,
+      const response = await api.post(
+        "/process_pdf/",
         formData,
         {
           headers: { "Content-Type": "multipart/form-data" },
@@ -153,8 +152,8 @@ const Docai = () => {
     formData.append("query", "Simplify the language of the document");
 
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}/process_pdf/`,
+      const response = await api.post(
+        "/process_pdf/",
         formData,
         {
           headers: { "Content-Type": "multipart/form-data" },
@@ -178,8 +177,8 @@ const Docai = () => {
     formData.append("query", question);
 
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}/process_pdf/`,
+      const response = await api.post(
+        "/process_pdf/",
         formData,
         {
           headers: { "Content-Type": "multipart/form-data" },

@@ -96,13 +96,16 @@ npm install
 npm start                                        # http://localhost:3000
 ```
 
-`.env` already points at `http://127.0.0.1:8080`. For Google Calendar sync,
-put `REACT_APP_GOOGLE_CLIENT_ID` in `.env.local`.
+`.env` already points at `http://127.0.0.1:8080`. Sign-in needs
+`REACT_APP_FIREBASE_API_KEY` in `.env.local` (the same value as the backend's
+`FIREBASE_API_KEY`); "Continue with Google" also needs
+`REACT_APP_FIREBASE_AUTH_DOMAIN` (`<project-id>.firebaseapp.com`). For Google Calendar sync, add `REACT_APP_GOOGLE_CLIENT_ID`
+there too.
 
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 157 tests
+cd legaily-backend-fastapi && pytest tests/      # 197 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 
@@ -129,12 +132,9 @@ explanations and the chatbot.
 
 Stated plainly, because they matter more than the feature list.
 
-- **Auth is not a security boundary.** The frontend stores a Firebase uid in
-  `localStorage` and route guards check only that it exists. `/api/*` endpoints
-  are unauthenticated and trust the `userId` they're given, so one user could
-  read another's saved cases or templates by passing their id. Closing this
-  means verifying a Firebase ID token per request — the backend already has the
-  machinery in `app/auth/`.
+- **Share codes are the only control on shared files.** Every page except the
+  landing page, and every API route, requires sign-in, but any signed-in user holding a code can download that
+  document, and there is no record of who did.
 - **The profile "role" grants nothing.** It's descriptive personalisation, not
   authorisation.
 - **Document sharing needs Firebase Storage enabled** on the project. Without

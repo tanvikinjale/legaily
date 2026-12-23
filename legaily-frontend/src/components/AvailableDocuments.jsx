@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
-import axios from "axios";
 import { Link } from "react-router-dom";
 import { ExternalLink, Loader2, Star } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 
 // Indian Kanoon's `doctypes` filter values, from
 // https://api.indiankanoon.org/documentation/. Only the courts a legal-aid
@@ -104,17 +104,17 @@ const AvailableDocuments = () => {
   const [saved, setSaved] = useState([]);
   const [showSaved, setShowSaved] = useState(false);
 
-  // Client-side-only identity, same as the rest of the app — see
-  // PrivateRoutes.jsx. Saved cases are hidden entirely when it's absent,
-  // since they can't work without a user to hang them off.
-  const userId = localStorage.getItem("userId");
+  // Saved cases are hidden entirely when signed out, since they can't work
+  // without a user to hang them off.
+  const userId = useAuth().user?.uid;
 
   const loadSaved = useCallback(async () => {
-    if (!userId) return;
+    if (!userId) {
+      setSaved([]);
+      return;
+    }
     try {
-      const response = await axios.get(`${API_BASE_URL}/api/cases/saved`, {
-        params: { userId },
-      });
+      const response = await api.get("/api/cases/saved");
       setSaved(response.data || []);
     } catch {
       // Non-fatal: search still works without the saved list.
@@ -160,7 +160,7 @@ const AvailableDocuments = () => {
     setShowSaved(false);
 
     try {
-      const response = await axios.post(`${API_BASE_URL}/ask`, {
+      const response = await api.post("/ask", {
         query: active.query,
         doctypes: active.court || undefined,
         fromdate: toKanoonDate(active.fromDate),
@@ -203,12 +203,9 @@ const AvailableDocuments = () => {
     );
     try {
       if (isSaved) {
-        await axios.delete(`${API_BASE_URL}/api/cases/saved/${result.case_id}`, {
-          params: { userId },
-        });
+        await api.delete(`/api/cases/saved/${result.case_id}`);
       } else {
-        await axios.post(`${API_BASE_URL}/api/cases/saved`, {
-          userId,
+        await api.post("/api/cases/saved", {
           case_id: result.case_id,
           case_title: result.case_title || "",
           court: result.court || "",

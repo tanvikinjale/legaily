@@ -10,12 +10,10 @@ import io
 import logging
 import re
 import time
-from datetime import timedelta
 from pathlib import Path
 from typing import List, Tuple
 from xml.sax.saxutils import escape
 
-import requests
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from reportlab.lib.enums import TA_CENTER
@@ -45,32 +43,42 @@ class ConvertFileError(Exception):
 
 # --- templates ----------------------------------------------------------
 
+TEMPLATE_PREFIX = "templates/"
+
+
 def list_templates() -> List[dict]:
     try:
-        blobs = get_bucket().list_blobs(prefix="templates/")
+        blobs = get_bucket().list_blobs(prefix=TEMPLATE_PREFIX)
         result = []
         for blob in blobs:
             if blob.name.endswith("/"):
                 continue  # skip folder-placeholder objects
             # path.basename(name, path.extname(name)) in Node == Path.stem here
             name = Path(blob.name).stem
-            url = blob.generate_signed_url(expiration=timedelta(hours=1), method="GET")
-            result.append({"name": name, "url": url})
+            result.append({"name": name, "file": blob.name[len(TEMPLATE_PREFIX):]})
         return result
     except Exception as exc:
         raise ApiError(500, "Error fetching template names") from exc
 
 
-def fetch_template(url: str) -> str:
-    # Deliberately fetches whatever `url` is given, same as Node's
-    # axios.get(url) — this open-fetch pattern is flagged, not fixed, in
-    # migration/plan.md's "Decisions needed from you" §4.
+def fetch_template(file: str) -> str:
+    """Read one file from the bucket's templates/ folder.
+
+    Takes a file name, never a URL: this used to GET whatever URL the caller
+    supplied, which let anyone use the server to reach internal addresses.
+    """
+    if not file:
+        raise ApiError(400, "Template file is required")
     try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        return response.text
+        # Object names are literal in Cloud Storage, so "../" cannot climb
+        # out of the prefix.
+        blob = get_bucket().get_blob(f"{TEMPLATE_PREFIX}{file}")
+        content = None if blob is None else blob.download_as_bytes()
     except Exception as exc:
         raise ApiError(500, "Error fetching template content") from exc
+    if content is None:
+        raise ApiError(404, "Template not found")
+    return content.decode("utf-8", errors="replace")
 
 
 # --- convertFile ----------------------------------------------------------
@@ -331,9 +339,8 @@ def list_common_templates() -> List[dict]:
 # save_draft() uses below, which overwrites the user's whole document each
 # time and therefore can only ever hold one thing.
 #
-# CAVEAT: user_id comes from the frontend's localStorage and is not verified,
-# so any caller can read or write any user's templates. Same posture as
-# saved cases and /api/pdf/* — not a new hole, but a real one.
+# user_id is the verified uid from the caller's Firebase ID token — see
+# get_current_user_id in app/auth/dependencies.py.
 
 
 def _templates_collection(user_id: str):

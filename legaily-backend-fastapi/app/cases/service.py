@@ -126,13 +126,8 @@ async def explain_case(tid: str, translation_language: Optional[str] = None) -> 
 
 # --- Saved cases -----------------------------------------------------------
 #
-# CAVEAT: userId arrives from the frontend's localStorage and is NOT verified
-# server-side, so any caller can read or write any user's saved cases by
-# passing their id. That matches how /api/pdf/* and /api/drafts/* already
-# work — this is not a new hole, but saved cases are the app's first
-# user-owned list, so it's worth stating plainly. Closing it means verifying
-# a Firebase ID token per request (app/auth/service.py already has the
-# machinery) and is a deliberate follow-up, not an oversight.
+# user_id is the verified uid from the caller's Firebase ID token — see
+# get_current_user_id in app/auth/dependencies.py.
 
 
 def _collection(user_id: str):

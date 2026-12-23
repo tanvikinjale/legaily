@@ -8,12 +8,14 @@ generation crashes, not just HTTP-shape mismatches.
 import io
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.drafts import service
 from app.main import app
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 
 # --- GET /api/drafts/getAllTemplateNames --------------------------------------
@@ -21,7 +23,6 @@ client = TestClient(app)
 def test_get_all_template_names_matches_node_shape():
     mock_blob = MagicMock()
     mock_blob.name = "templates/nda.txt"
-    mock_blob.generate_signed_url.return_value = "https://storage.example/templates/nda.txt?sig=abc"
     mock_bucket = MagicMock()
     mock_bucket.list_blobs.return_value = [mock_blob]
 
@@ -29,23 +30,34 @@ def test_get_all_template_names_matches_node_shape():
         response = client.get("/api/drafts/getAllTemplateNames")
 
     assert response.status_code == 200
-    assert response.json() == [
-        {"name": "nda", "url": "https://storage.example/templates/nda.txt?sig=abc"}
-    ]
+    assert response.json() == [{"name": "nda", "file": "nda.txt"}]
 
 
 # --- GET /api/drafts/getTemplate ------------------------------------------------
 
-def test_get_template_returns_raw_text():
-    mock_response = MagicMock()
-    mock_response.text = "Dear {{party_name}}, ..."
-    mock_response.raise_for_status.return_value = None
+def test_get_template_reads_from_the_templates_folder():
+    bucket = MagicMock()
+    bucket.get_blob.return_value.download_as_bytes.return_value = "Dear ₹ {{party}}".encode()
 
-    with patch.object(service.requests, "get", return_value=mock_response):
-        response = client.get("/api/drafts/getTemplate", params={"url": "https://storage.example/nda.txt"})
+    with patch.object(service, "get_bucket", return_value=bucket):
+        response = client.get("/api/drafts/getTemplate", params={"file": "nda.txt"})
 
     assert response.status_code == 200
-    assert response.text == "Dear {{party_name}}, ..."
+    assert response.text == "Dear ₹ {{party}}"
+    bucket.get_blob.assert_called_once_with("templates/nda.txt")
+
+
+def test_get_template_never_fetches_a_url():
+    """It used to GET any URL supplied, including internal addresses."""
+    bucket = MagicMock()
+    bucket.get_blob.return_value = None
+    url = "http://169.254.169.254/latest/meta-data"
+
+    with patch.object(service, "get_bucket", return_value=bucket):
+        assert client.get("/api/drafts/getTemplate", params={"url": url}).status_code == 400
+        assert client.get("/api/drafts/getTemplate", params={"file": url}).status_code == 404
+
+    bucket.get_blob.assert_called_once_with(f"templates/{url}")
 
 
 # --- POST /api/drafts/convertFile — errors are plain text in Node, not JSON --
@@ -169,7 +181,7 @@ def test_save_draft_success_matches_node_shape():
 
     with patch.object(service, "get_firestore_client", return_value=mock_firestore):
         response = client.post(
-            "/api/drafts/saveDraft", json={"userId": "user123", "documentContent": "draft text"}
+            "/api/drafts/saveDraft", json={"documentContent": "draft text"}
         )
 
     assert response.status_code == 200
@@ -333,7 +345,6 @@ def test_upload_word_template_saves_it_for_the_user():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.post(
             "/api/drafts/userTemplates/upload",
-            data={"userId": "user123"},
             files={
                 "file": (
                     "notice.docx",
@@ -353,7 +364,6 @@ def test_upload_word_template_saves_it_for_the_user():
 def test_upload_rejects_legacy_doc_with_a_useful_message():
     response = client.post(
         "/api/drafts/userTemplates/upload",
-        data={"userId": "user123"},
         files={"file": ("old.doc", b"\xd0\xcf\x11\xe0", "application/msword")},
     )
 
@@ -364,7 +374,6 @@ def test_upload_rejects_legacy_doc_with_a_useful_message():
 def test_upload_rejects_a_file_that_is_not_a_word_document():
     response = client.post(
         "/api/drafts/userTemplates/upload",
-        data={"userId": "user123"},
         files={"file": ("broken.docx", b"not a zip at all", "application/octet-stream")},
     )
 
@@ -378,7 +387,6 @@ def test_upload_rejects_an_empty_document():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.post(
             "/api/drafts/userTemplates/upload",
-            data={"userId": "user123"},
             files={"file": ("empty.docx", _docx_bytes([]), "application/octet-stream")},
         )
 
@@ -391,7 +399,7 @@ def test_upload_accepts_plain_text_too():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.post(
             "/api/drafts/userTemplates/upload",
-            data={"userId": "user123", "name": "From text"},
+            data={"name": "From text"},
             files={"file": ("notes.txt", "Hello **world**".encode(), "text/plain")},
         )
 
@@ -425,7 +433,7 @@ def test_save_user_template_writes_to_a_per_user_subcollection():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.post(
             "/api/drafts/userTemplates",
-            json={"userId": "user123", "name": "My Notice", "content": "Body"},
+            json={"name": "My Notice", "content": "Body"},
         )
 
     assert response.status_code == 200
@@ -439,19 +447,12 @@ def test_save_user_template_writes_to_a_per_user_subcollection():
 
 def test_save_user_template_rejects_empty_name_or_content():
     for payload in (
-        {"userId": "u", "name": "   ", "content": "Body"},
-        {"userId": "u", "name": "Name", "content": "  "},
+        {"name": "   ", "content": "Body"},
+        {"name": "Name", "content": "  "},
     ):
         response = client.post("/api/drafts/userTemplates", json=payload)
         assert response.status_code == 400
         assert "required" in response.json()["error"]
-
-
-def test_list_user_templates_requires_a_user_id():
-    response = client.get("/api/drafts/userTemplates")
-
-    assert response.status_code == 400
-    assert response.json() == {"error": "User ID is required."}
 
 
 def test_list_user_templates_returns_the_users_saved_templates():
@@ -467,7 +468,7 @@ def test_list_user_templates_returns_the_users_saved_templates():
     templates.stream.return_value = [doc]
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
-        response = client.get("/api/drafts/userTemplates", params={"userId": "user123"})
+        response = client.get("/api/drafts/userTemplates")
 
     assert response.status_code == 200
     assert response.json()[0]["name"] == "My Notice"
@@ -478,7 +479,7 @@ def test_delete_user_template():
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.delete(
-            "/api/drafts/userTemplates/my-notice-1", params={"userId": "user123"}
+            "/api/drafts/userTemplates/my-notice-1"
         )
 
     assert response.status_code == 200
@@ -489,9 +490,13 @@ def test_delete_user_template():
 def test_user_templates_route_is_not_shadowed_by_get_template():
     """Both live under /api/drafts; a regression in route order would send
     this to the open-URL fetcher instead."""
-    response = client.get("/api/drafts/userTemplates", params={"userId": ""})
+    firestore, templates = _mock_firestore()
+    templates.stream.return_value = []
 
-    assert response.status_code == 400  # from list_user_templates, not a fetch
+    with patch.object(service, "get_firestore_client", return_value=firestore):
+        response = client.get("/api/drafts/userTemplates")
+
+    assert response.json() == []
 
 
 def test_save_draft_missing_fields_returns_400():

@@ -12,6 +12,7 @@ import {
 import homepageimg from "../assets/homepageimg.png";
 import logo from "../assets/logo.png";
 import uploadIcon from "../assets/upload.png";
+import { useAuth } from "../auth/AuthContext";
 
 // Visual layer follows the Figma "Home" frame (node 29:399). Colours, type
 // and radii come from the tokens in tailwind.config.js. Content is static,
@@ -97,6 +98,12 @@ const HOW_IT_WORKS = [
 // which is what the design specifies there.
 
 export default function Home() {
+  const { user } = useAuth();
+  // Signed out, go straight to the popup rather than via the private page:
+  // that detour unmounts this page and loses the scroll position behind it.
+  const linkTo = (path) =>
+    user ? { to: path } : { to: "/sign-in", state: { from: path } };
+
   return (
     <div className="w-full overflow-x-hidden bg-white font-poppins">
       {/* ---------- Hero ---------- */}
@@ -110,19 +117,19 @@ export default function Home() {
               "radial-gradient(closest-side, rgba(255,143,39,0.45), rgba(255,255,255,0) 100%)",
           }}
         />
-        <div className="container relative mx-auto grid gap-10 px-6 pb-14 pt-24 lg:grid-cols-2 lg:items-center">
+        <div className="container relative mx-auto grid gap-10 px-6 pb-14 pt-12 lg:grid-cols-2 lg:pt-24 lg:items-center">
           <div>
             {/* "Welcome to Legaily" said nothing a visitor didn't already
                 know from the logo. The name still appears in the header and
                 on the CTA button beside this, so the headline is free to do
                 actual work. */}
-            <h1 className="text-4xl font-bold leading-tight lg:text-[40px] pl-20">
+            <h1 className="text-3xl font-bold leading-tight sm:text-4xl sm:leading-tight lg:pl-20 lg:text-[40px]">
               Welcome to <span className="text-brand">Legaily</span>, your legal assistant
             </h1>
             {/* Was a description of Doc.AI alone — one of six features, and
                 phrased as though uploading were the only way in. Two of the
                 three user-facing features need no upload at all. */}
-            <p className="pl-20 mt-5 max-w-[465px] text-[16px] font-semibold leading-relaxed text-ink-muted">
+            <p className="mt-5 lg:pl-20 max-w-[465px] text-[16px] font-semibold leading-relaxed text-ink-muted">
               Legal documents are written to be precise, not readable. Upload a
               notice, contract or judgment and get it explained in plain
               language in English or your own. Or just ask a question and
@@ -131,13 +138,13 @@ export default function Home() {
           </div>
 
           {/* Dashed upload card */}
-          <div className="pr-20 lg:justify-self-end">
-            <div className="flex w-full max-w-[458px] flex-col items-center rounded-[60px] border-2 border-dashed border-brand bg-white px-8 py-12 ">
+          <div className="lg:justify-self-end lg:pr-20">
+            <div className="flex w-full max-w-[458px] flex-col items-center rounded-[32px] border-2 border-dashed border-brand bg-white px-6 py-12 sm:rounded-[60px] sm:px-8">
               <img src={uploadIcon} alt="" className="h-12 w-auto" />
-              <Link to="/doc.ai" className="mt-8">
+              <Link {...linkTo("/doc.ai")} className="mt-8">
                 {/* Design renders the wordmark all-white here with an
                     oversized "ai", unlike the two-tone treatment elsewhere. */}
-                <button className="h-[44px] rounded-pill bg-gradient-to-r from-brand-from/70 to-brand-to px-8 text-[17px] font-bold leading-none text-white transition-opacity hover:opacity-90">
+                <button className="h-[44px] rounded-pill bg-gradient-to-r from-brand-from/70 to-brand-to whitespace-nowrap px-4 text-[15px] sm:px-8 sm:text-[17px] font-bold leading-none text-white transition-opacity hover:opacity-90">
                   Leg<span className="text-[26px] align-middle">ai</span>ly your
                   document
                 </button>
@@ -163,7 +170,7 @@ export default function Home() {
               {group.items.map(({ icon: Icon, title, body, to }) => (
                 <Link
                   key={title}
-                  to={to}
+                  {...linkTo(to)}
                   className="group flex flex-col rounded-[24px] border border-ink-faint/25 bg-white p-6 shadow-brand-card transition-shadow hover:shadow-brand-glow"
                 >
                   <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-r from-brand-from/80 to-brand-to">
@@ -271,8 +278,7 @@ export default function Home() {
 
       {/* The newsletter sign-up that sat here has been removed: there is no
           mailing list and no endpoint behind it, and an email box that
-          silently discards what you type is worse than no email box. Same
-          reasoning as the omitted "Sign in with Google" on the auth screens.
+          silently discards what you type is worse than no email box.
 
           The footer's social icons and Terms/Privacy/Cookie links went with
           it — grey circles and unclickable text for pages that don't

@@ -53,11 +53,5 @@ class SavedCase(BaseModel):
     url: str = ""
 
 
-class SaveCaseRequest(SavedCase):
-    # Comes from localStorage on the frontend and is NOT verified server-side
-    # — see the caveat in app/cases/service.py.
-    userId: str
-
-
 class MessageResponse(BaseModel):
     message: str

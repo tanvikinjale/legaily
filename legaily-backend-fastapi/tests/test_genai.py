@@ -23,6 +23,7 @@ from app.genai import router as genai_router
 from app.main import app
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 
 @pytest.fixture(autouse=True)

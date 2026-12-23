@@ -8,9 +8,10 @@ for why the old email-keyed retrieval could never work between two people.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, Response, UploadFile
 from fastapi import File as FastAPIFile
 
+from app.auth.dependencies import get_current_user
 from app.core.errors import ApiError
 from app.documents import service
 from app.documents.schemas import AccessRequest, UploadResponse
@@ -19,7 +20,13 @@ router = APIRouter()
 
 
 @router.post("/upload", response_model=UploadResponse)
-async def upload(email: str = Form(""), file: Optional[UploadFile] = FastAPIFile(None)):
+async def upload(
+    file: Optional[UploadFile] = FastAPIFile(None),
+    current_user: dict = Depends(get_current_user),
+):
+    # The notification goes to the caller's own verified-token email. Taking
+    # it from the form let anyone make this server email any address.
+    email = current_user.get("email") or ""
     content = await file.read() if file is not None else b""
     filename = file.filename if file is not None else ""
     content_type = file.content_type if file is not None else None

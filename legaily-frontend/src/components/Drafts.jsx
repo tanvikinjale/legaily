@@ -10,7 +10,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { authFetch } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 
 // convertFile's DOCX branch understands these three. `==` is OPEN ONLY —
 // see the long note in legaily-backend-fastapi/app/drafts/templates.py:
@@ -24,7 +25,7 @@ const FORMATTING_HINTS = [
 const Drafts = () => {
   const [common, setCommon] = useState([]);
   const [mine, setMine] = useState([]);
-  const [library, setLibrary] = useState([]); // Firebase Storage, {name,url}
+  const [library, setLibrary] = useState([]); // Firebase Storage, {name,file}
 
   const [activeId, setActiveId] = useState("");
   const [activeName, setActiveName] = useState("");
@@ -36,14 +37,12 @@ const Drafts = () => {
   const [notice, setNotice] = useState("");
   const [saveAsOpen, setSaveAsOpen] = useState(false);
 
-  const userId = localStorage.getItem("userId");
+  const userId = useAuth().user?.uid;
 
   const loadMine = useCallback(async () => {
     if (!userId) return;
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/drafts/userTemplates?userId=${encodeURIComponent(userId)}`
-      );
+      const res = await authFetch("/api/drafts/userTemplates");
       if (res.ok) setMine(await res.json());
     } catch {
       // Non-fatal: the common templates still work without this.
@@ -54,7 +53,7 @@ const Drafts = () => {
     (async () => {
       setBusy("templates");
       try {
-        const res = await fetch(`${API_BASE_URL}/api/drafts/commonTemplates`);
+        const res = await authFetch("/api/drafts/commonTemplates");
         if (res.ok) setCommon(await res.json());
       } catch {
         setError("Could not load the built-in templates.");
@@ -64,7 +63,7 @@ const Drafts = () => {
       // credentials and is empty unless files were uploaded there, so a
       // failure here is not worth an error banner.
       try {
-        const res = await fetch(`${API_BASE_URL}/api/drafts/getAllTemplateNames`);
+        const res = await authFetch("/api/drafts/getAllTemplateNames");
         if (res.ok) setLibrary(await res.json());
       } catch {
         /* ignore */
@@ -82,16 +81,16 @@ const Drafts = () => {
     setError("");
   };
 
-  /** Storage-backed templates carry a URL and need a second fetch. */
+  /** Storage-backed templates carry a file name and need a second fetch. */
   const openLibraryTemplate = async (item) => {
     setBusy("template");
     setError("");
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/drafts/getTemplate?url=${encodeURIComponent(item.url)}`
+      const res = await authFetch(
+        `/api/drafts/getTemplate?file=${encodeURIComponent(item.file)}`
       );
       if (!res.ok) throw new Error(`Server responded with ${res.status}`);
-      setActiveId(item.url);
+      setActiveId(item.file);
       setActiveName(item.name);
       setContent(await res.text());
     } catch (err) {
@@ -113,7 +112,7 @@ const Drafts = () => {
     setError("");
     try {
       const fileName = (activeName || "draft").replace(/[^\w\-. ]+/g, "").trim();
-      const res = await fetch(`${API_BASE_URL}/api/drafts/convertFile`, {
+      const res = await authFetch("/api/drafts/convertFile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, fileType, fileName }),
@@ -143,10 +142,10 @@ const Drafts = () => {
     setBusy("save");
     setError("");
     try {
-      const res = await fetch(`${API_BASE_URL}/api/drafts/saveDraft`, {
+      const res = await authFetch("/api/drafts/saveDraft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, documentContent: content }),
+        body: JSON.stringify({ documentContent: content }),
       });
       if (!res.ok) throw new Error(await res.text());
       // saveDraft writes to drafts/{userId} and overwrites, so there is only
@@ -163,10 +162,10 @@ const Drafts = () => {
     setBusy("template-save");
     setError("");
     try {
-      const res = await fetch(`${API_BASE_URL}/api/drafts/userTemplates`, {
+      const res = await authFetch("/api/drafts/userTemplates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, name, content }),
+        body: JSON.stringify({ name, content }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
@@ -195,9 +194,8 @@ const Drafts = () => {
     try {
       const form = new FormData();
       form.append("file", file);
-      form.append("userId", userId);
 
-      const res = await fetch(`${API_BASE_URL}/api/drafts/userTemplates/upload`, {
+      const res = await authFetch("/api/drafts/userTemplates/upload", {
         method: "POST",
         body: form,
       });
@@ -222,10 +220,9 @@ const Drafts = () => {
     // Optimistic; re-synced from the server if the delete fails.
     setMine((prev) => prev.filter((t) => t.id !== template.id));
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/drafts/userTemplates/${template.id}?userId=${encodeURIComponent(userId)}`,
-        { method: "DELETE" }
-      );
+      const res = await authFetch(`/api/drafts/userTemplates/${template.id}`, {
+        method: "DELETE",
+      });
       if (!res.ok) throw new Error();
     } catch {
       setError("Could not delete that template.");
@@ -395,9 +392,9 @@ const Drafts = () => {
                 <Group title="Uploaded library">
                   {filteredLibrary.map((t) => (
                     <TemplateButton
-                      key={t.url}
+                      key={t.file}
                       template={{ name: t.name, description: "" }}
-                      active={activeId === t.url}
+                      active={activeId === t.file}
                       onOpen={() => openLibraryTemplate(t)}
                     />
                   ))}

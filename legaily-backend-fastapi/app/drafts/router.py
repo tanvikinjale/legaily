@@ -10,23 +10,22 @@ for its error responses (`res.status(400).send("...")`, not
 app/drafts/service.ConvertFileError and the PlainTextResponse handling
 below.
 
-getTemplate preserves Node's open-URL-fetch pattern unchanged (it will GET
-whatever `url` query param it's given) — flagged as worth tightening in
-migration/plan.md's "Decisions needed from you" §4, not silently changed
-here.
+getTemplate takes a file name within the bucket's templates/ folder. It used
+to GET any URL it was given (SSRF).
 
 saveDraft activates the validation + Firestore persistence Node's
 controller had written but commented out, rather than porting forward the
 no-op stub that's actually live today. The success response shape is
 unchanged (`{"message": "Draft saved successfully"}`); only requests
-missing `userId`/`documentContent` now get a real 400 instead of a fake
+missing `documentContent` now get a real 400 instead of a fake
 200 — see app/drafts/service.save_draft and migration/plan.md §4 Phase 2.
 """
 from typing import List
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 
+from app.auth.dependencies import get_current_user_id
 from app.drafts import service
 from app.drafts.schemas import (
     ConvertFileRequest,
@@ -57,14 +56,16 @@ async def common_templates():
 
 
 @router.get("/userTemplates", response_model=List[DraftTemplate])
-async def user_templates(userId: str = Query("")):
-    return service.list_user_templates(userId)
+async def user_templates(user_id: str = Depends(get_current_user_id)):
+    return service.list_user_templates(user_id)
 
 
 @router.post("/userTemplates", response_model=DraftTemplate)
-async def create_user_template(payload: SaveTemplateRequest):
+async def create_user_template(
+    payload: SaveTemplateRequest, user_id: str = Depends(get_current_user_id)
+):
     return service.save_user_template(
-        payload.userId,
+        user_id,
         payload.name,
         payload.content,
         payload.category,
@@ -75,8 +76,8 @@ async def create_user_template(payload: SaveTemplateRequest):
 @router.post("/userTemplates/upload", response_model=DraftTemplate)
 async def upload_user_template(
     file: UploadFile = File(...),
-    userId: str = Form(""),
     name: str = Form(""),
+    user_id: str = Depends(get_current_user_id),
 ):
     """Import a .docx (or .txt) as one of the user's templates.
 
@@ -84,18 +85,18 @@ async def upload_user_template(
     as a template id — though these differ by method, keeping the literal
     path first is the habit that avoids the next one biting.
     """
-    return service.import_user_template(userId, file.filename or "", await file.read(), name)
+    return service.import_user_template(user_id, file.filename or "", await file.read(), name)
 
 
 @router.delete("/userTemplates/{template_id}", response_model=SaveDraftResponse)
-async def remove_user_template(template_id: str, userId: str = Query("")):
-    service.delete_user_template(userId, template_id)
+async def remove_user_template(template_id: str, user_id: str = Depends(get_current_user_id)):
+    service.delete_user_template(user_id, template_id)
     return {"message": "Template deleted successfully"}
 
 
 @router.get("/getTemplate")
-async def get_template(url: str = Query("")):
-    text = service.fetch_template(url)
+async def get_template(file: str = Query("")):
+    text = service.fetch_template(file)
     return PlainTextResponse(content=text)
 
 
@@ -113,6 +114,6 @@ async def convert_file(payload: ConvertFileRequest):
 
 
 @router.post("/saveDraft", response_model=SaveDraftResponse)
-async def save_draft(payload: SaveDraftRequest):
-    service.save_draft(payload.userId, payload.documentContent)
+async def save_draft(payload: SaveDraftRequest, user_id: str = Depends(get_current_user_id)):
+    service.save_draft(user_id, payload.documentContent)
     return {"message": "Draft saved successfully"}

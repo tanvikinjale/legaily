@@ -7,12 +7,10 @@ therefore use subcollections: a user has exactly one profile, so
 would be elsewhere.
 
 ⚠️ THE ROLE IS DESCRIPTIVE, NOT AN AUTHORISATION CLAIM. Nothing in this app
-grants or withholds anything based on it — `/api/*` is unauthenticated, and
-`userId` arrives unverified from the frontend's localStorage, so anyone could
-set anyone's role to anything. It exists to personalise wording, not to gate
-features. If a permission ever depends on it, that has to be preceded by
-verifying a Firebase ID token per request (app/auth/service.py has the
-machinery) and by deriving the role server-side rather than trusting a POST.
+grants or withholds anything based on it. The caller's identity is verified
+(user_id comes from their Firebase ID token), but the role is whatever they
+typed about themselves. It exists to personalise wording, not to gate
+features; a permission would need a role assigned server-side.
 """
 import logging
 

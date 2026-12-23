@@ -6,7 +6,8 @@ from pydantic import BaseModel
 
 class TemplateInfo(BaseModel):
     name: str
-    url: str
+    # Pass back to GET /getTemplate?file=
+    file: str
 
 
 class ConvertFileRequest(BaseModel):
@@ -16,7 +17,6 @@ class ConvertFileRequest(BaseModel):
 
 
 class SaveDraftRequest(BaseModel):
-    userId: str = ""
     documentContent: str = ""
 
 
@@ -39,8 +39,6 @@ class DraftTemplate(BaseModel):
 
 
 class SaveTemplateRequest(BaseModel):
-    # From localStorage, unverified server-side — same caveat as saved cases.
-    userId: str
     name: str
     content: str
     category: str = "My templates"

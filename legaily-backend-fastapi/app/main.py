@@ -10,10 +10,11 @@ section and this session's summary.
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth.dependencies import get_current_user
 from app.auth.router import router as auth_router
 from app.cases.router import router as cases_router
 from app.core.errors import ApiError
@@ -82,8 +83,13 @@ async def root():
 
 
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
-app.include_router(documents_router, prefix="/api/pdf", tags=["documents"])
-app.include_router(drafts_router, prefix="/api/drafts", tags=["drafts"])
-app.include_router(cases_router, prefix="/api/cases", tags=["cases"])
-app.include_router(profile_router, prefix="/api/profile", tags=["profile"])
-app.include_router(genai_router, tags=["genai"])
+
+# Everything below needs a verified Firebase ID token. Applied here rather
+# than per route so a new endpoint is protected by default. Only the auth
+# routes (you can't have a token yet) and the health check are public.
+_signed_in = [Depends(get_current_user)]
+app.include_router(documents_router, prefix="/api/pdf", tags=["documents"], dependencies=_signed_in)
+app.include_router(drafts_router, prefix="/api/drafts", tags=["drafts"], dependencies=_signed_in)
+app.include_router(cases_router, prefix="/api/cases", tags=["cases"], dependencies=_signed_in)
+app.include_router(profile_router, prefix="/api/profile", tags=["profile"], dependencies=_signed_in)
+app.include_router(genai_router, tags=["genai"], dependencies=_signed_in)

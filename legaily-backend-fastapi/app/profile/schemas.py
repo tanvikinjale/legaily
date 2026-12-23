@@ -27,8 +27,5 @@ class Profile(BaseModel):
 
 
 class SaveProfileRequest(BaseModel):
-    # From localStorage, unverified server-side — same caveat as saved cases
-    # and draft templates.
-    userId: str
     displayName: str = ""
     role: str = ""

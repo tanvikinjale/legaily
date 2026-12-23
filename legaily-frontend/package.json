@@ -12,6 +12,7 @@
     "@testing-library/user-event": "^13.5.0",
     "axios": "^1.7.7",
     "date-fns": "^2.29.3",
+    "firebase": "^13.5.1",
     "gapi-script": "^1.2.0",
     "lucide-react": "^0.447.0",
     "moment": "^2.30.1",

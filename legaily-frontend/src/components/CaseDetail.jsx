@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import axios from "axios";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Loader2, Sparkles } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
 
 // Same language set Docai.jsx offers for /process_pdf/ translation.
 const LANGUAGES = [
@@ -47,7 +46,7 @@ const CaseDetail = () => {
     setExplanation(null);
     setExplainError("");
     try {
-      const response = await axios.get(`${API_BASE_URL}/api/cases/${tid}`);
+      const response = await api.get(`/api/cases/${tid}`);
       setCaseData(response.data);
     } catch (err) {
       setError(
@@ -67,8 +66,8 @@ const CaseDetail = () => {
     setExplaining(true);
     setExplainError("");
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}/api/cases/${tid}/explain`,
+      const response = await api.post(
+        `/api/cases/${tid}/explain`,
         { translation_language: language || undefined }
       );
       setExplanation(response.data);

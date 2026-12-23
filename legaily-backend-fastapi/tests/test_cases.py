@@ -17,6 +17,7 @@ from app.genai import kanoon as kanoon_mod
 from app.main import app
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 CASE = {
     "case_id": "1735402",
@@ -207,7 +208,7 @@ def test_save_case_writes_to_a_per_user_subcollection():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.post(
             "/api/cases/saved",
-            json={"userId": "user123", "case_id": "1735402", "case_title": "Ramesh Kumar"},
+            json={"case_id": "1735402", "case_title": "Ramesh Kumar"},
         )
 
     assert response.status_code == 200
@@ -221,12 +222,6 @@ def test_save_case_writes_to_a_per_user_subcollection():
     assert "userId" not in saved
 
 
-def test_save_case_without_a_user_id_returns_400():
-    response = client.post("/api/cases/saved", json={"case_id": "1"})
-
-    assert response.status_code == 422  # userId is a required field
-
-
 def test_list_saved_cases_returns_the_users_cases():
     firestore, cases_col = _mock_firestore()
     doc = MagicMock()
@@ -234,24 +229,17 @@ def test_list_saved_cases_returns_the_users_cases():
     cases_col.stream.return_value = [doc]
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
-        response = client.get("/api/cases/saved", params={"userId": "user123"})
+        response = client.get("/api/cases/saved")
 
     assert response.status_code == 200
     assert response.json()[0]["case_id"] == "1735402"
-
-
-def test_list_saved_cases_without_a_user_id_returns_400():
-    response = client.get("/api/cases/saved")
-
-    assert response.status_code == 400
-    assert response.json() == {"error": "User ID is required."}
 
 
 def test_delete_saved_case_removes_it():
     firestore, cases_col = _mock_firestore()
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
-        response = client.delete("/api/cases/saved/1735402", params={"userId": "user123"})
+        response = client.delete("/api/cases/saved/1735402")
 
     assert response.status_code == 200
     cases_col.document.assert_called_once_with("1735402")
@@ -265,6 +253,6 @@ def test_saved_route_is_not_shadowed_by_the_case_id_route():
     with patch.object(kanoon_mod, "is_configured", return_value=True), patch.object(
         service.kanoon, "fetch_doc", new=AsyncMock(return_value=CASE)
     ) as mock_fetch:
-        client.get("/api/cases/saved", params={"userId": "u"})
+        client.get("/api/cases/saved")
 
     mock_fetch.assert_not_awaited()

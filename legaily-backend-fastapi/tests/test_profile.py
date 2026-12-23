@@ -4,6 +4,7 @@ Firestore is mocked; no credentials needed.
 """
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -11,6 +12,7 @@ from app.profile import service
 from app.profile.schemas import MAX_NAME_LENGTH, ROLES
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 
 def _mock_firestore(existing=None, exists=True):
@@ -31,7 +33,7 @@ def test_read_returns_the_saved_profile():
     firestore, _ = _mock_firestore({"displayName": "A. Kinjale", "role": "Advocate"})
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
-        response = client.get("/api/profile", params={"userId": "user123"})
+        response = client.get("/api/profile")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -49,17 +51,10 @@ def test_read_returns_an_empty_shape_when_none_saved_yet():
     firestore, _ = _mock_firestore(exists=False)
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
-        response = client.get("/api/profile", params={"userId": "newuser"})
+        response = client.get("/api/profile")
 
     assert response.status_code == 200
-    assert response.json() == {"userId": "newuser", "displayName": "", "role": ""}
-
-
-def test_read_requires_a_user_id():
-    response = client.get("/api/profile")
-
-    assert response.status_code == 400
-    assert response.json() == {"error": "User ID is required."}
+    assert response.json() == {"userId": "user123", "displayName": "", "role": ""}
 
 
 # --- PUT /api/profile ------------------------------------------------------
@@ -72,7 +67,7 @@ def test_save_writes_one_document_per_user():
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.put(
             "/api/profile",
-            json={"userId": "user123", "displayName": "  A. Kinjale  ", "role": "Advocate"},
+            json={"displayName": "  A. Kinjale  ", "role": "Advocate"},
         )
 
     assert response.status_code == 200
@@ -88,7 +83,7 @@ def test_save_allows_clearing_both_fields():
 
     with patch.object(service, "get_firestore_client", return_value=firestore):
         response = client.put(
-            "/api/profile", json={"userId": "user123", "displayName": "", "role": ""}
+            "/api/profile", json={"displayName": "", "role": ""}
         )
 
     assert response.status_code == 200
@@ -99,7 +94,7 @@ def test_save_rejects_an_unknown_role():
     """Keeps the field groupable instead of collecting free text."""
     response = client.put(
         "/api/profile",
-        json={"userId": "user123", "displayName": "X", "role": "Supreme Overlord"},
+        json={"displayName": "X", "role": "Supreme Overlord"},
     )
 
     assert response.status_code == 400
@@ -109,17 +104,11 @@ def test_save_rejects_an_unknown_role():
 def test_save_rejects_an_overlong_display_name():
     response = client.put(
         "/api/profile",
-        json={"userId": "user123", "displayName": "x" * (MAX_NAME_LENGTH + 1)},
+        json={"displayName": "x" * (MAX_NAME_LENGTH + 1)},
     )
 
     assert response.status_code == 400
     assert "characters or fewer" in response.json()["error"]
-
-
-def test_save_requires_a_user_id():
-    response = client.put("/api/profile", json={"displayName": "X"})
-
-    assert response.status_code == 422  # userId is a required field
 
 
 # --- GET /api/profile/roles ------------------------------------------------

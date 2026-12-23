@@ -12,12 +12,14 @@ pin the reframed share flow instead — see app/documents/service.py.
 """
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.documents import service
 from app.main import app
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 
 # --- POST /api/pdf/upload -----------------------------------------------------
@@ -34,7 +36,6 @@ def test_upload_stores_under_a_share_code_not_the_uploader_email():
     ) as mock_email:
         response = client.post(
             "/api/pdf/upload",
-            data={"email": "user@example.com"},
             files={"file": ("doc.pdf", b"%PDF-1.4 fake pdf bytes", "application/pdf")},
         )
 
@@ -61,7 +62,6 @@ def test_upload_still_succeeds_when_the_notification_email_fails():
     ):
         response = client.post(
             "/api/pdf/upload",
-            data={"email": "user@example.com"},
             files={"file": ("doc.pdf", b"content", "application/pdf")},
         )
 
@@ -79,7 +79,6 @@ def test_upload_codes_are_unique_per_upload():
         for _ in range(3):
             response = client.post(
                 "/api/pdf/upload",
-                data={"email": "user@example.com"},
                 files={"file": ("doc.pdf", b"content", "application/pdf")},
             )
             codes.add(response.json()["code"])
@@ -87,17 +86,8 @@ def test_upload_codes_are_unique_per_upload():
     assert len(codes) == 3
 
 
-def test_upload_missing_email_returns_400():
-    response = client.post(
-        "/api/pdf/upload", files={"file": ("doc.pdf", b"content", "application/pdf")}
-    )
-
-    assert response.status_code == 400
-    assert response.json() == {"error": "Email is required"}
-
-
 def test_upload_missing_file_returns_400():
-    response = client.post("/api/pdf/upload", data={"email": "user@example.com"})
+    response = client.post("/api/pdf/upload")
 
     assert response.status_code == 400
     assert response.json() == {"error": "No file uploaded"}

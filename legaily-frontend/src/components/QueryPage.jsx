@@ -1,7 +1,6 @@
 import React, { useState } from "react";
-import axios from "axios";
 import { Loader2 } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
 
 // Shown on the empty transcript. Most people arriving here have a situation,
 // not a legal question, so these are phrased the way they'd say it.
@@ -51,7 +50,7 @@ const QueryPage = () => {
     }));
 
     try {
-      const response = await axios.post(`${API_BASE_URL}/chatbot`, {
+      const response = await api.post("/chatbot", {
         user_message: text,
         history,
       });
