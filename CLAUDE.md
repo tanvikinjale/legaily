@@ -48,6 +48,8 @@ There is no root-level package.json, workspace config, or CI — each service is
 
   **No Indian Kanoon lookup**, deliberately: grounding every message in live case law would cost ₹0.50 a turn and turn a conversation into a bill. Users wanting real citations have Case Law Search. A chat turn costs one Gemini call and nothing against the prepaid balance.
 
+  **Written for the user's role**, like Doc.AI: `chatbot.AUDIENCES` sets the style from the profile role, read server-side. The "Never" rules and the 112 rule sit outside it and apply to everyone; keep them there.
+
   Multi-turn: the frontend sends prior turns as `history` (it holds no server session), capped at `MAX_HISTORY_TURNS = 12` to bound the prompt. Roles are mapped `bot → model` for Gemini. `history` is optional, so the original one-shot body still works.
 
   **Safety posture — don't loosen without thinking about who's reading.** The system prompt forbids inventing section numbers, claiming to be a lawyer, and promising outcomes; it points at real help (DLSA, NLSA helpline 15100, 112 for emergencies). The UI carries a matching always-visible disclaimer. Same reasoning as the judgment explainer's.
@@ -113,7 +115,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (226 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (236 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.

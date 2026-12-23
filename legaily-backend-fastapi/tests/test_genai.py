@@ -512,6 +512,13 @@ CHAT_JSON = json.dumps(
 )
 
 
+@pytest.fixture(autouse=True)
+def profile():
+    """Stands in for Firestore, which the route reads the user's role from."""
+    with patch.object(genai_router, "get_profile", return_value={"role": ""}) as mock:
+        yield mock
+
+
 def test_chatbot_returns_the_four_fields_querypage_renders():
     with patch.object(chatbot_mod, "generate_content", new=AsyncMock(return_value=CHAT_JSON)):
         response = client.post("/chatbot", json={"user_message": "police detained my brother"})
@@ -585,6 +592,37 @@ def test_chatbot_strips_markdown_the_model_emits_anyway():
     assert body["rights"] == ["- Right to counsel"]
 
 
+@pytest.mark.parametrize(
+    "role,present,absent",
+    [
+        ("Advocate", "limitation, jurisdiction", "no legal training"),
+        ("Individual seeking legal help", "no legal training", "is an advocate"),
+        ("", "no legal training", "is an advocate"),
+    ],
+)
+def test_chatbot_writes_for_the_profile_role(profile, role, present, absent):
+    profile.return_value = {"role": role}
+    with patch.object(
+        chatbot_mod, "generate_content", new=AsyncMock(return_value=CHAT_JSON)
+    ) as gen:
+        assert client.post("/chatbot", json={"user_message": "hi"}).status_code == 200
+
+    profile.assert_called_once_with("user123")  # from the token, not the request
+    instruction = gen.await_args.kwargs["system_instruction"]
+    assert present in instruction and absent not in instruction
+
+
+@pytest.mark.parametrize("role", ["", *ROLES])
+def test_chatbot_safety_rules_do_not_depend_on_the_role(role):
+    instruction = chatbot_mod.system_instruction(role)
+    for rule in ("Invent a section number", "Claim to be a lawyer", "Promise an outcome", "police on 112"):
+        assert rule in instruction
+
+
+def test_chatbot_audiences_are_real_profile_roles():
+    assert set(chatbot_mod.AUDIENCES) == set(rag_mod.AUDIENCES) <= set(ROLES)
+
+
 def test_chatbot_empty_message_returns_400():
     response = client.post("/chatbot", json={"user_message": "   "})
 
@@ -618,13 +656,6 @@ def test_chatbot_gemini_failure_returns_502():
 # --- POST /process_pdf/ ----------------------------------------------------
 
 PDF = b"%PDF-1.4 fake"
-
-
-@pytest.fixture(autouse=True)
-def profile():
-    """Stands in for Firestore, which the route reads the user's role from."""
-    with patch.object(genai_router, "get_profile", return_value={"role": ""}) as mock:
-        yield mock
 
 
 def _reply(answer, sources=()):

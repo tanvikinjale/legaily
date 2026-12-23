@@ -73,8 +73,19 @@ async def ask(query: QueryModel):
     return {"cases": cases, "found": found, "pagenum": query.pagenum}
 
 
+async def _role_of(user_id: str) -> str:
+    """The user's profile role. It only sets the answer's style, so a slow or
+    failed lookup falls back to plain language rather than failing the request."""
+    try:
+        profile = await asyncio.wait_for(run_in_threadpool(get_profile, user_id), timeout=5)
+        return profile["role"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not read the role of the user: %s", type(exc).__name__)
+        return ""
+
+
 @router.post("/chatbot", response_model=ChatReply, dependencies=[RateLimitDetail])
-async def chat(payload: ChatRequest):
+async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)):
     """General legal guidance. Costs one Gemini call — no Indian Kanoon
     lookup, so nothing is charged to the prepaid balance.
 
@@ -86,23 +97,13 @@ async def chat(payload: ChatRequest):
         raise HTTPException(status_code=400, detail="No message provided")
 
     try:
-        return await chatbot.answer(payload.user_message, payload.history)
+        role = await _role_of(user_id)
+        return await chatbot.answer(payload.user_message, payload.history, role)
     except Exception as exc:
         logger.error(f"Chatbot error: {exc}")
         raise HTTPException(
             status_code=502, detail="The assistant is unavailable right now."
         ) from exc
-
-
-async def _role_of(user_id: str) -> str:
-    """The user's profile role. It only sets the answer's style, so a slow or
-    failed lookup falls back to plain language rather than failing the request."""
-    try:
-        profile = await asyncio.wait_for(run_in_threadpool(get_profile, user_id), timeout=5)
-        return profile["role"]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not read the role for a Doc.AI answer: %s", type(exc).__name__)
-        return ""
 
 
 @router.post("/process_pdf/", dependencies=[RateLimitDetail])
