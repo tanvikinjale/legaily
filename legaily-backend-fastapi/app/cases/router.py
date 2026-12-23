@@ -21,25 +21,35 @@ from app.cases.schemas import (
     ExplainRequest,
     ExplainResponse,
     MessageResponse,
+    NoteRequest,
+    SaveCaseRequest,
     SavedCase,
 )
 
 router = APIRouter()
 
 
+# Plain `def`, not async: the Firestore client blocks, so FastAPI runs these in
+# a thread instead of holding up every other request.
 @router.get("/saved", response_model=List[SavedCase])
-async def list_saved(user_id: str = Depends(get_current_user_id)):
+def list_saved(user_id: str = Depends(get_current_user_id)):
     return service.list_saved_cases(user_id)
 
 
 @router.post("/saved", response_model=MessageResponse)
-async def save(payload: SavedCase, user_id: str = Depends(get_current_user_id)):
+def save(payload: SaveCaseRequest, user_id: str = Depends(get_current_user_id)):
     service.save_case(user_id, payload.model_dump())
     return {"message": "Case saved successfully"}
 
 
+@router.patch("/saved/{case_id}", response_model=MessageResponse)
+def set_note(case_id: str, payload: NoteRequest, user_id: str = Depends(get_current_user_id)):
+    service.set_saved_case_note(user_id, case_id, payload.note)
+    return {"message": "Note saved successfully"}
+
+
 @router.delete("/saved/{case_id}", response_model=MessageResponse)
-async def delete_saved(case_id: str, user_id: str = Depends(get_current_user_id)):
+def delete_saved(case_id: str, user_id: str = Depends(get_current_user_id)):
     service.delete_saved_case(user_id, case_id)
     return {"message": "Case removed successfully"}
 

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import AlreadyExists, NotFound
 from google.genai import errors as genai_errors
 
 from app.cases import service
@@ -230,9 +231,73 @@ def test_save_case_writes_to_a_per_user_subcollection():
     firestore.collection.return_value.document.assert_called_once_with("user123")
     # Keyed by case id, so saving twice updates rather than duplicating.
     cases_col.document.assert_called_once_with("1735402")
-    saved = cases_col.document.return_value.set.call_args[0][0]
+    saved = cases_col.document.return_value.create.call_args[0][0]
     assert saved["case_id"] == "1735402"
+    assert saved["saved_at"].endswith("+00:00")
     assert "userId" not in saved
+
+
+def test_saving_a_case_again_keeps_its_note():
+    firestore, cases_col = _mock_firestore()
+    cases_col.document.return_value.create.side_effect = AlreadyExists("exists")
+
+    with patch.object(service, "get_firestore_client", return_value=firestore):
+        response = client.post("/api/cases/saved", json={"case_id": "1735402"})
+
+    assert response.status_code == 200
+    cases_col.document.return_value.set.assert_not_called()
+
+
+@pytest.mark.parametrize("case_id", ["", "a/b", "x" * 101])
+def test_save_rejects_unusable_case_ids(case_id):
+    assert client.post("/api/cases/saved", json={"case_id": case_id}).status_code == 422
+
+
+def test_saved_cases_are_newest_first_and_know_their_source():
+    firestore, cases_col = _mock_firestore()
+    stored = [
+        {"case_id": "1"},  # saved before saved_at and note existed
+        {"case_id": "2", "saved_at": "2026-12-01T00:00:00+00:00"},
+        {"case_id": "2024 INSC 1055", "saved_at": "2026-12-02T00:00:00+00:00", "note": "n"},
+    ]
+    cases_col.stream.return_value = [MagicMock(**{"to_dict.return_value": c}) for c in stored]
+
+    with patch.object(service, "get_firestore_client", return_value=firestore):
+        cases = client.get("/api/cases/saved").json()
+
+    assert [(c["case_id"], c["source"], c["note"]) for c in cases] == [
+        ("2024 INSC 1055", "local", "n"), ("2", "indiankanoon", ""), ("1", "indiankanoon", ""),
+    ]
+
+
+def test_a_note_is_saved_on_the_users_own_case():
+    firestore, cases_col = _mock_firestore()
+
+    with patch.object(service, "get_firestore_client", return_value=firestore):
+        response = client.patch(
+            "/api/cases/saved/2024%20INSC%201055", json={"note": " For the Sharma matter "}
+        )
+
+    assert response.status_code == 200
+    firestore.collection.return_value.document.assert_called_once_with("user123")
+    cases_col.document.assert_called_once_with("2024 INSC 1055")
+    cases_col.document.return_value.update.assert_called_once_with({"note": "For the Sharma matter"})
+
+
+def test_a_note_needs_a_saved_case_and_has_a_limit():
+    firestore, cases_col = _mock_firestore()
+    cases_col.document.return_value.update.side_effect = NotFound("missing")
+
+    with patch.object(service, "get_firestore_client", return_value=firestore):
+        assert client.patch("/api/cases/saved/1", json={"note": "n"}).status_code == 404
+        assert client.patch("/api/cases/saved/1", json={"note": "x" * 1001}).status_code == 422
+
+
+def test_an_offline_case_id_never_costs_a_judgment_lookup():
+    tokened, fetch = _configured(return_value=CASE)
+    with tokened, fetch as paid:
+        assert client.get("/api/cases/2024%20INSC%201055").status_code == 404
+    paid.assert_not_awaited()
 
 
 def test_list_saved_cases_returns_the_users_cases():

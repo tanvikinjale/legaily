@@ -23,6 +23,7 @@ FILE = {"file": ("a.txt", b"Body", "text/plain")}
 PROTECTED = [
     ("GET", "/api/cases/saved", {"params": {"userId": "victim"}}),
     ("POST", "/api/cases/saved", {"json": {"userId": "victim", "case_id": "1"}}),
+    ("PATCH", "/api/cases/saved/1", {"json": {"userId": "victim", "note": "n"}}),
     ("DELETE", "/api/cases/saved/1", {"params": {"userId": "victim"}}),
     ("GET", "/api/drafts/userTemplates", {"params": {"userId": "victim"}}),
     ("POST", "/api/drafts/userTemplates", {"json": {"userId": "victim", "name": "N", "content": "C"}}),

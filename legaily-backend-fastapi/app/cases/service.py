@@ -14,9 +14,11 @@ chunk-and-retrieve pipeline.
 """
 import logging
 from collections import OrderedDict
+from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 from fastapi.concurrency import run_in_threadpool
+from google.api_core.exceptions import AlreadyExists, NotFound
 
 from app.core.errors import ApiError
 from app.core.firebase import get_firestore_client
@@ -102,6 +104,9 @@ def _fit(text: str) -> Tuple[str, bool]:
 
 async def fetch_case(tid: str) -> dict:
     """Full judgment from Indian Kanoon. Costs Rs 0.20 per uncached call."""
+    if not tid.isdecimal():
+        # An offline case, or a mistyped address. Don't pay to look it up.
+        raise ApiError(404, "The full judgment isn't available for this case.")
     if not kanoon.is_configured():
         # No local equivalent to fall back to — the offline dataset holds
         # headnotes, not full judgment text.
@@ -191,26 +196,50 @@ def _collection(user_id: str):
     return get_firestore_client().collection("saved_cases").document(user_id).collection("cases")
 
 
+def _source_of(case_id: str) -> str:
+    """Indian Kanoon ids are plain numbers; the offline dataset's are neutral
+    citations ("2024 INSC 1055"). Worked out rather than stored, so it is also
+    right for cases saved before `source` existed."""
+    return "indiankanoon" if case_id.isdecimal() else "local"
+
+
 def save_case(user_id: str, case: dict) -> None:
     if not user_id or not case.get("case_id"):
         raise ApiError(400, "User ID and case ID are required.")
     try:
-        # Keyed by case_id so saving the same case twice is idempotent
-        # rather than creating duplicates.
-        _collection(user_id).document(str(case["case_id"])).set(case)
+        # create(), not set(): saving a case again must not wipe its note.
+        _collection(user_id).document(str(case["case_id"])).create(
+            {**case, "note": "", "saved_at": datetime.now(timezone.utc).isoformat()}
+        )
+    except AlreadyExists:
+        pass
     except Exception as exc:
         logger.error("Saving case failed for %s: %s", user_id, exc)
         raise ApiError(500, "Error saving case") from exc
 
 
 def list_saved_cases(user_id: str) -> List[dict]:
+    """Newest first. Cases from before saved_at was recorded come last."""
     if not user_id:
         raise ApiError(400, "User ID is required.")
     try:
-        return [doc.to_dict() for doc in _collection(user_id).stream()]
+        cases = [doc.to_dict() for doc in _collection(user_id).stream()]
     except Exception as exc:
         logger.error("Listing saved cases failed for %s: %s", user_id, exc)
         raise ApiError(500, "Error listing saved cases") from exc
+    # Sorted here: Firestore's order_by would drop cases without the field.
+    cases.sort(key=lambda c: c.get("saved_at", ""), reverse=True)
+    return [{**c, "source": _source_of(str(c["case_id"]))} for c in cases]
+
+
+def set_saved_case_note(user_id: str, case_id: str, note: str) -> None:
+    try:
+        _collection(user_id).document(case_id).update({"note": note.strip()})
+    except NotFound as exc:
+        raise ApiError(404, "Save this case before adding a note.") from exc
+    except Exception as exc:
+        logger.error("Saving a case note failed for %s: %s", user_id, exc)
+        raise ApiError(500, "Error saving note") from exc
 
 
 def delete_saved_case(user_id: str, case_id: str) -> None:

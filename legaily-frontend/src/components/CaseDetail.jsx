@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Loader2, Sparkles } from "lucide-react";
 import { api } from "../api/client";
+import { useSavedCases } from "../api/useSavedCases";
+import { CaseNote, SaveButton } from "./SavedCaseControls";
 
 // Same language set Docai.jsx offers for /process_pdf/ translation.
 const LANGUAGES = [
@@ -28,6 +30,8 @@ const formatDate = (value) => {
 
 const CaseDetail = () => {
   const { tid } = useParams();
+  const { find, save, remove, saveNote, error: savedError } = useSavedCases();
+  const savedEntry = find(tid);
 
   const [caseData, setCaseData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -164,6 +168,14 @@ const CaseDetail = () => {
                 ))}
               </select>
 
+              <SaveButton
+                key={tid}
+                entry={savedEntry}
+                onSave={() => save(caseData)}
+                onRemove={() => remove(tid)}
+                showLabel
+              />
+
               {caseData.url && (
                 <a
                   href={caseData.url}
@@ -176,6 +188,17 @@ const CaseDetail = () => {
                 </a>
               )}
             </div>
+
+            {savedError && (
+              <p className="mt-3 text-[14px] text-red-500">{savedError}</p>
+            )}
+            {savedEntry && (
+              <CaseNote
+                key={`note-${tid}`}
+                note={savedEntry.note}
+                onSave={(note) => saveNote(tid, note)}
+              />
+            )}
 
             {explainError && (
               <p className="mt-3 text-[14px] text-red-500">{explainError}</p>

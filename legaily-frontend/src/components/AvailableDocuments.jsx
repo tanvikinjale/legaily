@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, Lightbulb, Loader2, Star } from "lucide-react";
 import { api } from "../api/client";
 import { describeError } from "../api/errors";
+import { useSavedCases } from "../api/useSavedCases";
 import { useAuth } from "../auth/AuthContext";
+import { CaseNote, SaveButton } from "./SavedCaseControls";
 
 // Indian Kanoon's `doctypes` filter values, from
 // https://api.indiankanoon.org/documentation/. Only the courts a legal-aid
@@ -120,8 +122,10 @@ const AvailableDocuments = () => {
   const [error, setError] = useState("");
 
   const [recent, setRecent] = useState(readRecent);
-  const [saved, setSaved] = useState([]);
-  const [showSaved, setShowSaved] = useState(false);
+  const { saved, find, save, remove, saveNote, error: savedError } = useSavedCases();
+  const [wantSaved, setShowSaved] = useState(false);
+  // Removing the last saved case goes back to the search results.
+  const showSaved = wantSaved && saved.length > 0;
 
   useEffect(() => {
     if (searched && active) {
@@ -137,24 +141,6 @@ const AvailableDocuments = () => {
         ?.scrollIntoView({ block: "center" });
     }
   }, [restored]);
-
-  const loadSaved = useCallback(async () => {
-    if (!userId) {
-      setSaved([]);
-      return;
-    }
-    try {
-      const response = await api.get("/api/cases/saved");
-      setSaved(response.data || []);
-    } catch {
-      // Non-fatal: search still works without the saved list.
-      setSaved([]);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    loadSaved();
-  }, [loadSaved]);
 
   const rememberSearch = (entry) => {
     const next = [
@@ -246,35 +232,6 @@ const AvailableDocuments = () => {
     setFromDate(entry.fromDate || "");
     setToDate(entry.toDate || "");
     runSearch(entry, 0);
-  };
-
-  const savedIds = new Set(saved.map((c) => c.case_id));
-
-  const toggleSave = async (result) => {
-    if (!userId) return;
-    const isSaved = savedIds.has(result.case_id);
-    // Optimistic: the list is cosmetic and a failed write is re-synced by
-    // loadSaved() below.
-    setSaved((prev) =>
-      isSaved
-        ? prev.filter((c) => c.case_id !== result.case_id)
-        : [...prev, result]
-    );
-    try {
-      if (isSaved) {
-        await api.delete(`/api/cases/saved/${result.case_id}`);
-      } else {
-        await api.post("/api/cases/saved", {
-          case_id: result.case_id,
-          case_title: result.case_title || "",
-          court: result.court || "",
-          date: result.date || "",
-          url: result.url || "",
-        });
-      }
-    } catch {
-      loadSaved();
-    }
   };
 
   // The backend tags every result with where it came from, so the page can
@@ -446,6 +403,9 @@ const AvailableDocuments = () => {
           </div>
         )}
 
+        {savedError && (
+          <p className="mt-5 text-center text-[14px] text-red-500">{savedError}</p>
+        )}
         {error && (
           <p className="mt-5 text-center text-[14px] text-red-500">{error}</p>
         )}
@@ -496,9 +456,10 @@ const AvailableDocuments = () => {
                 <ResultCard
                   key={result.case_id}
                   result={result}
-                  canSave={Boolean(userId)}
-                  isSaved={savedIds.has(result.case_id)}
-                  onToggleSave={() => toggleSave(result)}
+                  entry={find(result.case_id)}
+                  onSave={() => save(result)}
+                  onRemove={() => remove(result.case_id)}
+                  onSaveNote={(note) => saveNote(result.case_id, note)}
                 />
               ))}
             </div>
@@ -539,7 +500,7 @@ const AvailableDocuments = () => {
 
 // Live results open in the in-app reader; offline fallback results have no
 // Indian Kanoon id behind them, so they stay as plain cards.
-const ResultCard = ({ result, canSave, isSaved, onToggleSave }) => {
+const ResultCard = ({ result, entry, onSave, onRemove, onSaveNote }) => {
   const readable = result.source !== "local" && result.case_id;
 
   return (
@@ -572,16 +533,7 @@ const ResultCard = ({ result, canSave, isSaved, onToggleSave }) => {
             ))}
         </div>
 
-        {canSave && (
-          <button
-            onClick={onToggleSave}
-            aria-label={isSaved ? "Remove from saved cases" : "Save this case"}
-            title={isSaved ? "Remove from saved cases" : "Save this case"}
-            className="shrink-0 rounded-full p-1.5 text-ink-faint transition-colors hover:text-brand"
-          >
-            <Star size={18} className={isSaved ? "fill-brand text-brand" : ""} />
-          </button>
-        )}
+        <SaveButton entry={entry} onSave={onSave} onRemove={onRemove} />
       </div>
 
       {result.description && (
@@ -611,6 +563,8 @@ const ResultCard = ({ result, canSave, isSaved, onToggleSave }) => {
           </a>
         )}
       </div>
+
+      {entry && <CaseNote note={entry.note} onSave={onSaveNote} />}
     </div>
   );
 };
