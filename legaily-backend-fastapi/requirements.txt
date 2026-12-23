@@ -11,7 +11,8 @@ python-multipart==0.0.32
 python-dotenv==1.0.1
 
 # GenAI. google-genai is the only ML/AI runtime dependency now — embeddings
-# and generation both go through it (app/genai/embeddings.py, rag.py).
+# and generation both go through it (app/genai/embeddings.py, rag.py), and
+# /process_pdf/ sends the PDF itself to Gemini, so nothing parses PDFs here.
 #
 # REMOVED in the Tier 4 efficiency pass, do not re-add casually:
 #   sentence-transformers / torch / transformers  (~2-3GB, pulled a ~250MB
@@ -23,12 +24,14 @@ python-dotenv==1.0.1
 #       documents that chunk into tens of pieces)
 #   nltk  (its lemmatize/stopword preprocessing predates embedding models
 #       and actively degrades them)
+#   PyPDF2 + langchain-text-splitters  (the extract -> chunk -> top-4
+#       retrieval pipeline /process_pdf/ used to run. Summaries only ever
+#       saw four chunks, and scanned PDFs had no text to extract. Gemini now
+#       reads the whole PDF natively; see app/genai/rag.py)
 google-genai==2.17.0
 numpy==1.26.4
-# Only the text splitter is used — NOT the langchain meta-package, which
-# drags in langchain-core/langgraph/langsmith for one pure-python class.
-langchain-text-splitters==1.1.2
-PyPDF2==3.0.1
+# Only the judgment explainer (app/cases/service.py) still uses this.
+# /process_pdf/ has Gemini answer in the target language directly instead.
 deep-translator==1.10.0
 
 # Firebase / storage / email — app/auth, app/documents, app/drafts

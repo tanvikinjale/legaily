@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useDropzone } from "react-dropzone";
 import { API_BASE_URL } from "../api/config";
+import { describeError } from "../api/errors";
 
 const LANGUAGES = [
   ["as", "Assamese"],
@@ -113,7 +114,7 @@ const Docai = () => {
       setError("");
     } catch (error) {
       console.error("Error translating document:", error);
-      setError("Error translating document. Please try again.");
+      setError(describeError(error, "Error translating document. Please try again."));
     }
   };
 
@@ -138,7 +139,7 @@ const Docai = () => {
       setError("");
     } catch (error) {
       console.error("Error summarizing document:", error);
-      setError("Error summarizing document. Please try again.");
+      setError(describeError(error, "Error summarizing document. Please try again."));
     }
   };
 
@@ -163,7 +164,7 @@ const Docai = () => {
       setError("");
     } catch (error) {
       console.error("Error simplifying document:", error);
-      setError("Error simplifying document. Please try again.");
+      setError(describeError(error, "Error simplifying document. Please try again."));
     }
   };
 
@@ -188,7 +189,7 @@ const Docai = () => {
       setError("");
     } catch (error) {
       console.error("Error getting answer:", error);
-      setError("Error getting answer. Please try again.");
+      setError(describeError(error, "Error getting answer. Please try again."));
     }
   };
 

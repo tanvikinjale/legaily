@@ -1,8 +1,8 @@
 """Tests for the GenAI endpoints (app/genai/*) — /ask and /process_pdf/.
 
-All Gemini/GoogleTranslator calls are mocked — no network, credentials, or
+All Gemini calls are mocked — no network, credentials, or
 precomputed-embeddings artifact needed to run this suite. The route-level
-collaborators (search_cases, generate_answer) are now coroutines, so mocks
+collaborators (search_cases, answer_about_document) are now coroutines, so mocks
 use AsyncMock rather than MagicMock.
 """
 import asyncio
@@ -614,50 +614,93 @@ def test_chatbot_gemini_failure_returns_502():
 
 # --- POST /process_pdf/ ----------------------------------------------------
 
-def _post_pdf(**form):
+PDF = b"%PDF-1.4 fake"
+
+
+def _post_pdf(content=PDF, **form):
     return client.post(
         "/process_pdf/",
         data=form,
-        files={"file": ("doc.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        files={"file": ("doc.pdf", content, "application/pdf")},
     )
 
 
 def test_process_pdf_success_matches_old_main_shape():
-    with patch.object(genai_router, "extract_and_chunk", return_value=["chunk"]), patch.object(
-        genai_router, "generate_answer", new=AsyncMock(return_value="This is the answer.")
-    ):
+    mock = AsyncMock(return_value="This is the answer.")
+    with patch.object(genai_router, "answer_about_document", new=mock):
         response = _post_pdf(query="What does this contract say?")
 
     assert response.status_code == 200
     assert response.json() == {"answer": "This is the answer."}
+    # The WHOLE document goes to the model, not a retrieved subset.
+    mock.assert_awaited_once_with(PDF, "What does this contract say?", None)
 
 
-def test_process_pdf_with_translation_matches_old_main_shape():
-    mock_translator = MagicMock()
-    mock_translator.translate.return_value = "La respuesta."
-
-    with patch.object(genai_router, "extract_and_chunk", return_value=["chunk"]), patch.object(
-        genai_router, "generate_answer", new=AsyncMock(return_value="The answer.")
-    ), patch.object(genai_router, "GoogleTranslator", return_value=mock_translator):
-        response = _post_pdf(query="q", translation_language="es")
-
-    assert response.status_code == 200
-    assert response.json() == {"answer": "The answer.", "translated_answer": "La respuesta."}
-
-
-def test_process_pdf_translation_failure_returns_answer_plus_error_like_old_main():
-    with patch.object(genai_router, "extract_and_chunk", return_value=["chunk"]), patch.object(
-        genai_router, "generate_answer", new=AsyncMock(return_value="The answer.")
-    ), patch.object(genai_router, "GoogleTranslator", side_effect=Exception("translate service down")):
-        response = _post_pdf(query="q", translation_language="es")
+def test_process_pdf_with_language_answers_in_that_language_under_both_keys():
+    """Gemini writes the answer in the target language itself, replacing
+    deep-translator. Both keys are kept so either reader keeps working."""
+    mock = AsyncMock(return_value="उत्तर")
+    with patch.object(genai_router, "answer_about_document", new=mock):
+        response = _post_pdf(query="q", translation_language="hi")
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "The answer.", "error": "translate service down"}
+    assert response.json() == {"answer": "उत्तर", "translated_answer": "उत्तर"}
+    mock.assert_awaited_once_with(PDF, "q", "hi")
+
+
+def test_process_pdf_blank_language_means_english():
+    mock = AsyncMock(return_value="answer")
+    with patch.object(genai_router, "answer_about_document", new=mock):
+        response = _post_pdf(query="q", translation_language="")
+
+    assert response.json() == {"answer": "answer"}
+    mock.assert_awaited_once_with(PDF, "q", None)
+
+
+def test_process_pdf_rejects_unknown_language():
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock()) as mock:
+        response = _post_pdf(query="q", translation_language="xx")
+
+    assert response.status_code == 400
+    mock.assert_not_awaited()
+
+
+def test_process_pdf_rejects_non_pdf_by_content_not_extension():
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock()) as mock:
+        response = _post_pdf(content=b"PK\x03\x04 a docx renamed to .pdf", query="q")
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Only PDF files are supported."}
+    mock.assert_not_awaited()
+
+
+def test_process_pdf_rejects_empty_file():
+    response = _post_pdf(content=b"", query="q")
+    assert response.status_code == 400
+
+
+def test_process_pdf_rejects_oversize_file_with_413():
+    big = PDF + b"0" * (genai_router.MAX_PDF_BYTES)
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock()) as mock:
+        response = _post_pdf(content=big, query="q")
+
+    assert response.status_code == 413
+    mock.assert_not_awaited()
+
+
+def test_process_pdf_unreadable_pdf_returns_422():
+    from google.genai import errors
+
+    err = errors.ClientError(400, {"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}})
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock(side_effect=err)):
+        response = _post_pdf(query="q")
+
+    assert response.status_code == 422
 
 
 def test_process_pdf_unexpected_error_returns_500_detail_shape_like_old_main():
-    with patch.object(genai_router, "extract_and_chunk", return_value=["chunk"]), patch.object(
-        genai_router, "generate_answer", new=AsyncMock(side_effect=RuntimeError("boom"))
+    with patch.object(
+        genai_router, "answer_about_document", new=AsyncMock(side_effect=RuntimeError("boom"))
     ):
         response = _post_pdf(query="q")
 
@@ -665,16 +708,46 @@ def test_process_pdf_unexpected_error_returns_500_detail_shape_like_old_main():
     assert response.json() == {"detail": "Internal Server Error"}
 
 
-def test_process_pdf_skips_reparsing_a_cached_document():
-    """The cache should let a repeat question about the same upload skip the
-    CPU-bound extract/chunk step entirely."""
-    with patch.object(genai_router, "is_cached", return_value=True), patch.object(
-        genai_router, "extract_and_chunk"
-    ) as mock_extract, patch.object(genai_router, "generate_answer", new=AsyncMock(return_value="answer")):
-        response = _post_pdf(query="second question about the same doc")
+def test_process_pdf_is_rate_limited():
+    with patch.object(genai_router, "answer_about_document", new=AsyncMock(return_value="a")):
+        statuses = [_post_pdf(query="q").status_code for _ in range(guards.rate_limiter.max_requests + 1)]
 
-    assert response.status_code == 200
-    mock_extract.assert_not_called()
+    assert statuses[-1] == 429
+
+
+# --- rag.answer_about_document (Gemini mocked) -----------------------------
+
+def test_small_pdf_is_sent_inline_with_the_question():
+    from app.genai import rag as rag_mod
+
+    gen = AsyncMock(return_value="## Summary\n**Rent** is 5000")
+    with patch.object(rag_mod, "generate_content", new=gen), patch.object(rag_mod, "_upload_pdf") as up:
+        result = asyncio.run(rag_mod.answer_about_document(PDF, "Summarize", "mr"))
+
+    up.assert_not_called()
+    contents = gen.await_args.args[0]
+    assert contents[0].inline_data.data == PDF
+    assert contents[0].inline_data.mime_type == "application/pdf"
+    assert contents[1] == "Summarize"
+    assert "Marathi" in gen.await_args.kwargs["system_instruction"]
+    assert result == "Summary\nRent is 5000"  # Markdown stripped
+
+
+def test_large_pdf_goes_through_files_api_and_is_deleted_afterwards():
+    from app.genai import rag as rag_mod
+
+    uploaded = MagicMock(uri="https://files/abc")
+    uploaded.name = "files/abc"
+    big = PDF + b"0" * rag_mod.INLINE_MAX_BYTES
+    with patch.object(rag_mod, "_upload_pdf", new=AsyncMock(return_value=uploaded)), patch.object(
+        rag_mod, "generate_content", new=AsyncMock(side_effect=RuntimeError("model down"))
+    ), patch.object(rag_mod, "_delete_quietly", new=AsyncMock()) as delete:
+        with pytest.raises(RuntimeError):
+            asyncio.run(rag_mod.answer_about_document(big, "q"))
+
+    # Deleted even when generation fails: a legal document shouldn't sit on
+    # Google's side for 48h because the answer errored.
+    delete.assert_awaited_once_with("files/abc")
 
 
 # --- embeddings helpers (pure, no network) ---------------------------------

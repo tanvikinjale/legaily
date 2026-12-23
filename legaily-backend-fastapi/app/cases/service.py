@@ -5,13 +5,12 @@ Three distinct concerns behind one resource:
   * explain_case    — one Gemini generation call, cached by (tid, language)
   * save/list/delete — Firestore, per user
 
-WHY THE EXPLANATION IS NOT RAG: app/genai/rag.generate_answer keys its
-chunk+embedding cache on PDF *bytes*, and a judgment here is text we already
-hold. Chunking and embedding one document to then answer "explain this"
-would cost an embedding round-trip to answer a question whose context is the
-whole document anyway. A single long-context call through
-rag.generate_content — which its own docstring nominates as the one LLM call
-site for exactly this kind of feature — is simpler and cheaper.
+WHY THE EXPLANATION IS NOT RAG: "explain this judgment" is a question
+whose context is the whole document, so retrieving a few chunks of it would
+only lose information. A single long-context call through
+rag.generate_content, the one LLM call site, is simpler and cheaper. Doc.AI
+(/process_pdf/) reached the same conclusion later and dropped its own
+chunk-and-retrieve pipeline.
 """
 import logging
 from collections import OrderedDict

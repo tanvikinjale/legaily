@@ -6,27 +6,23 @@ app/auth, app/documents, app/drafts — never used the old Node backend's
 default HTTPException {"detail": ...} shape throughout, and continues to
 here, on purpose.
 
-Concurrency: the Gemini calls underneath are natively async now
-(client.aio), so nothing here needs a thread offload for them. The two
-genuinely blocking steps still do:
-  * extract_and_chunk  — PyPDF2 parsing, CPU-bound
-  * GoogleTranslator   — deep-translator is synchronous network I/O
-Both go through run_in_threadpool so one slow request can't freeze the
-event loop for everyone — the failure mode that took the whole server down
-during live testing.
+Concurrency: every Gemini call is natively async (client.aio), and
+/process_pdf/ no longer parses the PDF locally (Gemini reads it), so nothing
+here needs a thread offload. That used to matter: a blocking PyPDF2 or
+deep-translator call on the event loop took the whole server down during
+live testing. Keep anything new that blocks off the loop.
 """
 import logging
 from typing import Optional
 
-from deep_translator import GoogleTranslator
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from google.genai import errors as genai_errors
 
 from app.core.guards import RateLimitDetail
 from app.genai import chatbot
 from app.genai.case_search import search_cases
-from app.genai.rag import extract_and_chunk, generate_answer, is_cached
+from app.genai.rag import LANGUAGES, MAX_PDF_BYTES, answer_about_document, looks_like_pdf
 from app.genai.schemas import ChatReply, ChatRequest, QueryModel
 
 logger = logging.getLogger(__name__)
@@ -87,32 +83,63 @@ async def chat(payload: ChatRequest):
         ) from exc
 
 
-@router.post("/process_pdf/")
+@router.post("/process_pdf/", dependencies=[RateLimitDetail])
 async def process_pdf(
     file: UploadFile = File(...),
     query: str = Form(...),
     translation_language: Optional[str] = Form(None),
 ):
+    """Answer a question about the WHOLE uploaded PDF (see app/genai/rag.py).
+
+    `translation_language` no longer means "answer in English, then pass it
+    through deep-translator". Gemini writes the answer in that language
+    directly. The old path translated an answer that had only ever seen four
+    chunks, and deep-translator rejects text over 5,000 characters, which a
+    whole-document answer routinely exceeds. The response keeps both keys so
+    callers reading either one keep working: with a language, `answer` and
+    `translated_answer` are the same text.
+
+    Rate limited like the other Gemini routes. It was the only one that
+    wasn't, and it now sends whole documents.
+    """
+    # Validation sits outside the catch-all below, which would otherwise
+    # turn these 4xx answers into a generic 500.
+    language = (translation_language or "").strip() or None
+    if language and language not in LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unsupported translation_language: {language}")
+    if not query.strip():
+        raise HTTPException(status_code=400, detail="No query provided")
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if len(contents) > MAX_PDF_BYTES:
+        raise HTTPException(
+            status_code=413, detail="That file is larger than 40 MB. Please upload a smaller PDF."
+        )
+    if not looks_like_pdf(contents):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+
     try:
-        contents = await file.read()
-
-        # Skip the CPU-bound parse entirely when this exact document is
-        # already embedded and cached — the common case when the UI fires
-        # summarize/simplify/ask against one upload in sequence.
-        chunks = [] if is_cached(contents) else await run_in_threadpool(extract_and_chunk, contents)
-        answer = await generate_answer(contents, query, chunks)
-
-        if translation_language:
-            try:
-                translated_answer = await run_in_threadpool(
-                    GoogleTranslator(source="auto", target=translation_language).translate, answer
-                )
-                return JSONResponse(content={"answer": answer, "translated_answer": translated_answer})
-            except Exception as e:
-                logger.error(f"Translation error: {e}")
-                return JSONResponse(content={"answer": answer, "error": str(e)})
-
-        return JSONResponse(content={"answer": answer})
+        answer = await answer_about_document(contents, query, language)
+    except genai_errors.ClientError as exc:
+        # A 400 from Gemini on a well-formed request means it couldn't read
+        # the document: damaged, encrypted, or past the 1,000-page limit.
+        if exc.code == 400:
+            logger.warning("Gemini rejected an uploaded PDF: %s", exc)
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "This PDF couldn't be read. It may be password-protected, "
+                    "damaged, or over 1,000 pages."
+                ),
+            ) from exc
+        logger.error(f"Error processing request: {exc}")
+        raise HTTPException(status_code=500, detail="Internal Server Error") from exc
     except Exception as e:
         logger.error(f"Error processing request: {e}")
-        raise HTTPException(status_code=500, detail="Internal Server Error")
+        raise HTTPException(status_code=500, detail="Internal Server Error") from e
+
+    if language:
+        return JSONResponse(content={"answer": answer, "translated_answer": answer})
+    return JSONResponse(content={"answer": answer})

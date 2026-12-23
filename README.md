@@ -18,7 +18,7 @@ and advocates who want the drafting and diary work to take less time.
 
 | Feature | What it does |
 |---|---|
-| **Doc.AI** | Upload a PDF and get it summarised, simplified, or translated into 13 Indian languages. Ask free-form questions about it. |
+| **Doc.AI** | Upload a PDF (scanned ones included) and get it summarised, simplified, or explained in any of 13 Indian languages. Ask free-form questions about it. The model reads the whole document, not a retrieved excerpt. |
 | **Case Law Search** | Search real judgments from the Supreme Court, High Courts and tribunals via the Indian Kanoon API, filtered by court and date. |
 | **Judgment reader** | Read the full text beside an AI plain-language explanation, translatable into any of the 13 languages. Star judgments to keep them. |
 | **Legaily bot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). |
@@ -43,9 +43,10 @@ Google Gemini (`google-genai`) for generation and embeddings, the Indian
 Kanoon API for case law, numpy for retrieval, reportlab and python-docx for
 document export.
 
-No vector database and no local ML models: retrieval is a numpy cosine
-similarity over precomputed Gemini embeddings, which is faster than building
-an index for documents of this size.
+No vector database and no local ML models. Doc.AI sends the PDF itself to
+Gemini, which reads every page within its context window. The offline
+case-search fallback is a numpy cosine similarity over precomputed Gemini
+embeddings, which is faster than building an index for a corpus this size.
 
 ---
 
