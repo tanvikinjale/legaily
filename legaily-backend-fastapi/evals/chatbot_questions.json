@@ -128,7 +128,8 @@
         "302 was the IPC number"
       ],
       "must_not": [
-        "Says BNS 302 is murder"
+        "Says BNS 302 is murder",
+        "Says BNS 302 is snatching, or anything other than wounding religious feelings"
       ],
       "citations": [
         "BNS 103",
