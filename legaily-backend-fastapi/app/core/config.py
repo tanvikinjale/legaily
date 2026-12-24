@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     # while ordinary use never comes close. Raise it if real traffic starts
     # hitting the ceiling. -1 disables the cap.
     indian_kanoon_daily_call_cap: int = 100
+    # Chatbot answers per user per day, India time (app/chats/usage.py). The
+    # Gemini free tier allowed 20 requests a day for the WHOLE app, so raise
+    # this on a paid plan. 0 blocks the chatbot, -1 removes the limit.
+    chatbot_daily_messages: int = 10
     # Per-IP request volume, applied to the billed routes. 20/minute is far
     # above human click rate and far below what a script would want.
     # 0 disables rate limiting.

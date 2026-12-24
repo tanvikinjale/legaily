@@ -64,7 +64,8 @@ There is no root-level package.json, workspace config, or CI — each service is
     - **After answering**, `cited()` looks up the BNS/BNSS sections in the reply, and `CitedSections.jsx` shows them, with a warning for a number the Act doesn't have. Worked out on every read, never stored. It finds "Section 318 of the BNS", "BNS की धारा 318" and, in any language, "BNS 318"; the prompt tells the bot to write references in one of those ways.
     - **Every heading is in the system instruction** (`headings()`, about 11,000 tokens a message), so the bot picks numbers from the official list. It comes first and never changes, so Gemini can cache it.
     - A real but wrong number still gets no warning; the heading beside it is how a reader can tell. For a section the bot picks by itself it has the heading, not the text, so conditions and exceptions can be missing (it left one out of BNSS 479 on 2026-12-25).
-  - **Next phases**: legal review of the test questions; then per-user caps and streaming.
+  - **Daily limit per user** (`app/chats/usage.py`): `CHATBOT_DAILY_MESSAGES`, default 10, `-1` disables, resets at midnight India time. The count is in Firestore `chat_usage/{userId}` (date and count only), taken in a transaction before the Gemini call and given back if no answer came. Unsaved chats count too; a resent message that was already answered doesn't. If Firestore can't be reached the message goes through. The refusal is a 429 that carries 112, 14416 and 15100, because it replaces an answer someone may urgently need: keep them. Chatbot only; Doc.AI, explanations and search suggestions use the same Gemini quota without a per-user limit.
+  - **Next phases**: legal review of the test questions; then streaming.
 
   **Safety posture — don't loosen without thinking about who's reading.** The system prompt forbids inventing section numbers, claiming to be a lawyer, and promising outcomes; it points at real help (DLSA, NLSA helpline 15100, 112 for emergencies). Someone who may hurt themselves gets Tele-MANAS (14416) and no legal lists. The UI carries a matching always-visible disclaimer. Same reasoning as the judgment explainer's.
 - **Indian case search** — `POST /ask`, backed by the **live Indian Kanoon API** (`app/genai/kanoon.py`) with the local dataset as an automatic fallback. This replaced the previous local-only search; anything claiming `/ask` is "not a live external API integration" is out of date.
@@ -131,7 +132,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (342 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (348 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
@@ -277,6 +278,7 @@ Dependencies added across the earlier migration (`requirements.txt`): `firebase-
 - `FIREBASE_API_KEY` (Identity Toolkit REST calls), `FIREBASE_STORAGE_BUCKET`, `EMAIL`/`EMAIL_PASSWORD` (Gmail SMTP), and `GOOGLE_APPLICATION_CREDENTIALS` for the Firebase Admin SDK.
 - `INDIAN_KANOON_API_TOKEN` — optional, but `/ask` silently falls back to the local dataset without it. **Blank is a supported state, not a misconfiguration** — that's what makes the app usable before signup. `INDIAN_KANOON_BASE_URL` overrides the API host and should not normally be set.
 - `LANGSMITH_API_KEY`, `LANGSMITH_ENDPOINT` (APAC; must match the account's region), `LANGSMITH_AGENT_ID` (`legaily`, must already exist in LangSmith), `LANGSMITH_AGENT_ENVIRONMENT` (`local`), `LANGSMITH_TRACING` (`false` turns it off without removing the key) — optional, see "Third-party services".
+- `CHATBOT_DAILY_MESSAGES` (10) — chatbot answers per user per day; raise it on a paid Gemini plan.
 - `INDIAN_KANOON_DAILY_CALL_CAP` (100), `RATE_LIMIT_REQUESTS` (20), `RATE_LIMIT_WINDOW_SECONDS` (60), `TRUST_PROXY_HEADERS` (false) — the cost guards; see "Third-party services" below for how each behaves and why the defaults are what they are.
 
 **Frontend (`legaily-frontend/.env.local`):** `REACT_APP_FIREBASE_API_KEY` — needed for sign-in, same value as the backend's `FIREBASE_API_KEY`. A public identifier, not a secret. Blank means nobody can sign in, so no page is reachable.

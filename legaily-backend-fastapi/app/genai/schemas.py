@@ -130,6 +130,8 @@ class ChatResponse(ChatReply):
     saved: bool = False
     # The conversation is too long to send whole; the oldest part was left out.
     history_trimmed: bool = False
+    # Today, for this user. None if there is no limit or it isn't known.
+    messages_left: Optional[int] = None
     # The whole case file after this message.
     facts: List[Fact] = []
 

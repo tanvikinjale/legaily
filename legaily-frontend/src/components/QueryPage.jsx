@@ -54,6 +54,8 @@ const QueryPage = () => {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Today's remaining messages, known after the first answer. null: no limit.
+  const [messagesLeft, setMessagesLeft] = useState(null);
   const [chats, setChats] = useState([]);
   const [chatsError, setChatsError] = useState("");
   const [showChats, setShowChats] = useState(false);
@@ -167,6 +169,7 @@ const QueryPage = () => {
           : { history: before.slice(-MAX_HISTORY), facts }),
       });
       if (save) loadChats();
+      setMessagesLeft(data.messages_left);
       if (current !== view.current) return;
 
       failed.current = null;
@@ -441,6 +444,13 @@ const QueryPage = () => {
           {notice && (
             <p role="status" className="mt-3 text-center text-[13px] text-ink">
               {notice}
+            </p>
+          )}
+          {messagesLeft !== null && messagesLeft <= 3 && (
+            <p role="status" className="mt-3 text-center text-[13px] text-ink">
+              {messagesLeft === 0
+                ? "That was your last message for today. You can send more after midnight."
+                : `${messagesLeft} ${messagesLeft === 1 ? "message" : "messages"} left today.`}
             </p>
           )}
           {/* Same reasoning as the judgment explainer: this app is used by
