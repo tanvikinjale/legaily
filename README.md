@@ -106,7 +106,7 @@ there too.
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 328 tests
+cd legaily-backend-fastapi && pytest tests/      # 341 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 

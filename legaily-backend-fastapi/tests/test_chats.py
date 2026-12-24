@@ -412,3 +412,19 @@ def test_the_follow_up_question_is_returned_and_remembered(store, gemini):
     reply_with(gemini)
     send("Last year", SECOND, conversation_id=FIRST)
     assert "When did this happen?" in sent_to_gemini(gemini)[1]
+
+
+def test_cited_sections_are_shown_on_every_path_but_not_stored(store, gemini):
+    gemini.return_value = json.dumps({**REPLY, "potential_charges": ["Section 318 of the BNS"]})
+    first, retry = send().json(), send().json()
+    reopened = client.get(f"/api/chats/{FIRST}").json()["messages"][1]
+    for shown in (first, retry, reopened):
+        assert [(s["number"], s["heading"]) for s in shown["sections"]] == [("318", "Cheating")]
+    assert gemini.await_count == 1
+    assert "sections" not in store[path(FIRST)]["messages"][1]
+
+
+def test_gemini_gets_the_text_of_a_section_the_user_names(store, gemini):
+    send("What does Section 304 of the BNS say?")
+    law, message = [p.text for p in gemini.await_args.args[0][-1].parts]
+    assert "Snatching" in law and message == "What does Section 304 of the BNS say?"

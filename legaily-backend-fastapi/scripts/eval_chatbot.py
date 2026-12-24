@@ -86,10 +86,6 @@ async def with_retries(call):
             await asyncio.sleep(delay)
 
 
-def as_turn(reply) -> ChatTurn:
-    return ChatTurn(role="bot", content=reply.lawyer_response, **reply.model_dump(exclude={"lawyer_response"}))
-
-
 async def converse(question: dict, run_name: str) -> dict:
     history: List[ChatTurn] = []
     facts = []
@@ -101,7 +97,7 @@ async def converse(question: dict, run_name: str) -> dict:
             reply, facts = await with_retries(
                 lambda: chatbot.answer(message, recent, question["role"], facts)
             )
-            history += [ChatTurn(role="user", content=message), as_turn(reply)]
+            history += [ChatTurn(role="user", content=message), chatbot.as_turn(reply)]
     return {
         "trace_id": traced.run_id,
         "transcript": [turn.model_dump() for turn in history],

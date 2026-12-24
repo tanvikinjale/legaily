@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import { describeError } from "../api/errors";
 import CaseFile from "./CaseFile";
 import ChatSidebar from "./ChatSidebar";
+import CitedSections from "./CitedSections";
 
 // Shown on the empty transcript. Most people arriving here have a situation,
 // not a legal question, so these are phrased the way they'd say it.
@@ -43,7 +44,8 @@ const QueryPage = () => {
 
   const [query, setQuery] = useState("");
   // Turns in the shape /chatbot and /api/chats use:
-  // {id, role, content, potential_charges, rights, next_steps, follow_up_question}.
+  // {id, role, content, potential_charges, rights, next_steps,
+  // follow_up_question, sections}.
   const [messages, setMessages] = useState([]);
   // What the user has told the bot: {id, kind, text, message_id, order}.
   const [facts, setFacts] = useState([]);
@@ -177,6 +179,7 @@ const QueryPage = () => {
           rights: data.rights,
           next_steps: data.next_steps,
           follow_up_question: data.follow_up_question,
+          sections: data.sections,
         },
       ]);
       setFacts(data.facts);
@@ -379,6 +382,7 @@ const QueryPage = () => {
                       {message.follow_up_question}
                     </p>
                   )}
+                  <CitedSections sections={message.sections} />
                 </div>
               </div>
             ))}

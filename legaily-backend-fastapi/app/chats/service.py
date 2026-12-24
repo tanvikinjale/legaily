@@ -22,7 +22,8 @@ from google.cloud import firestore
 
 from app.core.errors import ApiError
 from app.core.firebase import get_firestore_client
-from app.genai.schemas import ChatReply, Fact
+from app.genai.chatbot import cited_sections
+from app.genai.schemas import ChatReply, ChatTurn, Fact
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,11 @@ def get_chat(user_id: str, chat_id: str) -> dict:
     chat = find_chat(user_id, chat_id)
     if chat is None:
         raise ApiError(404, "This chat no longer exists.")
-    return {**_summary(chat_id, chat), "messages": chat["messages"], "facts": chat["facts"]}
+    messages = [
+        {**m, "sections": cited_sections(ChatTurn.model_validate(m))} if m["role"] == "bot" else m
+        for m in chat["messages"]
+    ]
+    return {**_summary(chat_id, chat), "messages": messages, "facts": chat["facts"]}
 
 
 def is_full(messages: List[dict]) -> bool:

@@ -139,7 +139,11 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         already = chats.stored_reply(messages, message_id)
         if already:
             return ChatResponse(
-                **already.model_dump(), conversation_id=chat_id, saved=True, facts=facts
+                **already.model_dump(),
+                sections=chatbot.cited_sections(chatbot.as_turn(already)),
+                conversation_id=chat_id,
+                saved=True,
+                facts=facts,
             )
         if chats.is_full(messages):
             raise HTTPException(
@@ -173,6 +177,7 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
     )
     return ChatResponse(
         **reply.model_dump(),
+        sections=chatbot.cited_sections(chatbot.as_turn(reply)),
         # No id for a new chat that couldn't be stored: there is nothing to continue.
         conversation_id=chat_id if payload.save and (saved or not is_new) else None,
         saved=saved,

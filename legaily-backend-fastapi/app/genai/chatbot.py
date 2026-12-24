@@ -33,9 +33,9 @@ from typing import List
 from google.genai import types
 
 from app.core.text import strip_markdown
-from app.genai import case_file
+from app.genai import case_file, statutes
 from app.genai.rag import generate_content
-from app.genai.schemas import ChatModelReply, ChatReply, ChatTurn, Fact
+from app.genai.schemas import ChatModelReply, ChatReply, ChatTurn, CitedSection, Fact
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +92,16 @@ Which procedure code applies depends on the date of the step, not of the offence
 
 The new codes reuse the old section numbers for different things, so a number carried over from the old code can put the wrong provision in a filing.
 - When someone gives a section number, say which code it belongs to and give the section that applies now.
-- Warn them that the same number is a different provision in the new code. Say what that provision is ONLY for the numbers below. For any other, say it is a different provision and must be checked against the Act. Never describe it from memory.
+- Warn them that the same number is a different provision in the new code. Say what that provision is ONLY if it is in the official text you are given or in the list below. For any other, say it is a different provision and must be checked against the Act. Never describe it from memory.
   - 482: in the CrPC, the High Court's inherent powers (quashing), now Section 528 of the BNSS. In the BNSS, anticipatory bail, which was Section 438 of the CrPC.
   - 302: in the IPC, punishment for murder, now Section 103 of the BNS. In the BNS, words or gestures meant to wound religious feelings.
+
+Official text of sections of the BNS and BNSS can come before the newest message.
+- Where it covers the point, answer from it, not from memory. Punishments, time limits and conditions must match it.
+- It is the law as enacted in December 2023. Say that later amendments should be checked if the person is going to rely on it.
+- If it says an Act has no such section, tell the person so. Do not guess which section they meant as if it were certain.
+
+Always name the Act with every section number, like "Section 318 of the BNS". Write the number and the Act's short name in English letters and digits, even in a reply in another language: the app finds them that way and shows the official text beside your answer.
 
 The case file holds what the person has told you in this conversation. It can come before their newest message, each entry with its id in square brackets.
 - Rely on it. Where it differs from older messages, the case file is right: the person can correct it themselves.
@@ -138,6 +145,16 @@ def _turn_text(turn: ChatTurn) -> str:
     return "\n\n".join(parts)
 
 
+def as_turn(reply: ChatReply) -> ChatTurn:
+    return ChatTurn(
+        role="bot", content=reply.lawyer_response, **reply.model_dump(exclude={"lawyer_response"})
+    )
+
+
+def cited_sections(turn: ChatTurn) -> List[CitedSection]:
+    return statutes.cited(_turn_text(turn))
+
+
 def _estimated_tokens(text: str) -> int:
     # Bytes, not characters: Indian scripts take 3 bytes a character and also
     # cost more tokens, so this errs on the safe side for them.
@@ -170,6 +187,10 @@ def _to_contents(history: List[ChatTurn], user_message: str, facts: List[Fact]) 
         role = "user" if turn.role == "user" else "model"
         contents.append(types.Content(role=role, parts=[types.Part(text=_turn_text(turn))]))
     parts = [types.Part(text=user_message)]
+    last_reply = _turn_text(history[-1]) if history else ""
+    law = statutes.as_prompt(user_message, last_reply)
+    if law:
+        parts.insert(0, types.Part(text=law))
     if facts:
         # In the user's turn, not the system instruction: it is their text,
         # and must not carry the weight of our rules.

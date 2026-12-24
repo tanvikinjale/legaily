@@ -4,7 +4,7 @@ from typing import List
 
 from pydantic import BaseModel, Field
 
-from app.genai.schemas import MAX_FACT_CHARS, ChatTurn, Fact
+from app.genai.schemas import MAX_FACT_CHARS, ChatTurn, CitedSection, Fact
 
 
 class ChatSummary(BaseModel):
@@ -15,6 +15,7 @@ class ChatSummary(BaseModel):
 
 class SavedMessage(ChatTurn):
     id: str = ""
+    sections: List[CitedSection] = []
 
 
 class SavedChat(ChatSummary):

@@ -107,8 +107,23 @@ class ChatModelReply(BaseModel):
     follow_up_question: str = ""
 
 
+class CitedSection(BaseModel):
+    """A section the bot named, as printed in the Act (app/genai/statutes.py)."""
+
+    code: str
+    number: str
+    heading: str = ""  # Empty if the Act has no such section.
+    text: str = ""
+    page: int = 0
+    source: str = ""
+    note: str = ""
+
+
 class ChatResponse(ChatReply):
     """What /chatbot returns."""
+
+    # Worked out from the reply each time, never stored.
+    sections: List[CitedSection] = []
 
     conversation_id: Optional[str] = None
     # False if nothing was stored, whether by choice or because it failed.
