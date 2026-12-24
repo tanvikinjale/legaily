@@ -37,6 +37,7 @@ from google.genai import types
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.core import tracing
 from app.core.config import settings
 from app.core.text import strip_markdown
 from app.genai.citations import check_quotes
@@ -168,6 +169,7 @@ async def generate_content(
     system_instruction: str | None = None,
     response_schema=None,
     truncated_note: str = "",
+    feature: str = "other",
 ) -> str:
     """Single LLM call site for this backend. Route any future feature
     through here so provider/model changes stay in one place. Uses
@@ -185,6 +187,8 @@ async def generate_content(
     `truncated_note` is appended when the model ran out of output tokens.
     The API reports that only in finish_reason, so without it a half-finished
     answer looks complete.
+
+    `feature` is the name this call gets in LangSmith (app/core/tracing.py).
     """
     config = None
     if system_instruction or response_schema:
@@ -194,11 +198,12 @@ async def generate_content(
             response_schema=response_schema,
         )
 
-    response = await get_client().aio.models.generate_content(
-        model=settings.gemini_model,
-        contents=contents,
-        config=config,
-    )
+    with tracing.gemini_call(feature, settings.gemini_model, contents, system_instruction) as call:
+        response = call.response = await get_client().aio.models.generate_content(
+            model=settings.gemini_model,
+            contents=contents,
+            config=config,
+        )
     text = response.text
     candidates = response.candidates or []
     if truncated_note and candidates and candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
@@ -296,6 +301,7 @@ async def answer_about_document(
             system_instruction=instruction,
             truncated_note=TRUNCATED_NOTE,
             response_schema=DocumentModelReply if task == "ask" else None,
+            feature="translate document" if task == "translate" else "ask document",
         )
     finally:
         if uploaded_name:

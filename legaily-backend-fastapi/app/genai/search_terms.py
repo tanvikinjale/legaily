@@ -33,7 +33,10 @@ class SearchSuggestions(BaseModel):
 
 async def suggest(description: str) -> SearchSuggestions:
     raw = await generate_content(
-        description, system_instruction=_INSTRUCTION, response_schema=SearchSuggestions
+        description,
+        system_instruction=_INSTRUCTION,
+        response_schema=SearchSuggestions,
+        feature="suggest search terms",
     )
     found = SearchSuggestions.model_validate_json(raw)
     return SearchSuggestions(suggestions=[s for s in found.suggestions if s.terms.strip()][:3])

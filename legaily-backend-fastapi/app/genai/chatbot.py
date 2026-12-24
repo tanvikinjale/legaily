@@ -204,6 +204,7 @@ async def answer(
         _to_contents(history or [], user_message, facts or []),
         system_instruction=system_instruction(role),
         response_schema=ChatModelReply,
+        feature="chatbot",
     )
 
     try:

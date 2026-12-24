@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.dependencies import get_current_user_id
 from app.chats import service as chats
+from app.core import tracing
 from app.core.errors import ApiError
 from app.core.guards import RateLimitDetail
 from app.genai import chatbot
@@ -149,7 +150,8 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
     recent = chatbot.fit_history(history)
     try:
         role = await role_of(user_id)
-        reply, new_facts = await chatbot.answer(text, recent, role, facts, message_id)
+        with tracing.thread(chat_id if payload.save else None):
+            reply, new_facts = await chatbot.answer(text, recent, role, facts, message_id)
     except Exception as exc:
         logger.error("Chatbot error: %s: %s", type(exc).__name__, exc)
         busy = outage_message(exc)

@@ -13,11 +13,13 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.dependencies import get_current_user
 from app.auth.router import router as auth_router
 from app.cases.router import router as cases_router
 from app.chats.router import router as chats_router
+from app.core import tracing
 from app.core.errors import ApiError
 from app.documents.router import router as documents_router
 from app.drafts.router import router as drafts_router
@@ -31,9 +33,11 @@ from app.profile.router import router as profile_router
 async def lifespan(_: FastAPI):
     # Nothing to set up — the Indian Kanoon client builds itself lazily on
     # first search, so a process that never searches never opens a socket.
-    # This exists only to close it cleanly on shutdown.
+    # This exists only to close it cleanly on shutdown, and to send any
+    # LangSmith traces still queued.
     yield
     await kanoon.aclose()
+    await run_in_threadpool(tracing.flush)
 
 
 app = FastAPI(title="legAily backend (unified)", lifespan=lifespan)

@@ -126,7 +126,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (296 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (304 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
@@ -271,6 +271,7 @@ Dependencies added across the earlier migration (`requirements.txt`): `firebase-
 - `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_EMBEDDING_DIMENSIONS` — optional overrides, default to `gemini-3.6-flash`, `gemini-embedding-001`, and `768`. Changing either embedding setting invalidates `case_embeddings.npy` — re-run the precompute script.
 - `FIREBASE_API_KEY` (Identity Toolkit REST calls), `FIREBASE_STORAGE_BUCKET`, `EMAIL`/`EMAIL_PASSWORD` (Gmail SMTP), and `GOOGLE_APPLICATION_CREDENTIALS` for the Firebase Admin SDK.
 - `INDIAN_KANOON_API_TOKEN` — optional, but `/ask` silently falls back to the local dataset without it. **Blank is a supported state, not a misconfiguration** — that's what makes the app usable before signup. `INDIAN_KANOON_BASE_URL` overrides the API host and should not normally be set.
+- `LANGSMITH_API_KEY`, `LANGSMITH_ENDPOINT` (APAC; must match the account's region), `LANGSMITH_AGENT_ID` (`legaily`, must already exist in LangSmith), `LANGSMITH_AGENT_ENVIRONMENT` (`local`), `LANGSMITH_TRACING` (`false` turns it off without removing the key) — optional, see "Third-party services".
 - `INDIAN_KANOON_DAILY_CALL_CAP` (100), `RATE_LIMIT_REQUESTS` (20), `RATE_LIMIT_WINDOW_SECONDS` (60), `TRUST_PROXY_HEADERS` (false) — the cost guards; see "Third-party services" below for how each behaves and why the defaults are what they are.
 
 **Frontend (`legaily-frontend/.env.local`):** `REACT_APP_FIREBASE_API_KEY` — needed for sign-in, same value as the backend's `FIREBASE_API_KEY`. A public identifier, not a secret. Blank means nobody can sign in, so no page is reachable.
@@ -288,6 +289,7 @@ Dependencies added across the earlier migration (`requirements.txt`): `firebase-
 - **Firebase** (Auth, Storage, Firestore via Admin SDK) — user accounts, uploaded PDFs, draft templates.
 - **Gmail SMTP** — transactional email notifications (`app/email/service.py`).
 - **Google Gemini** (`google-genai` SDK) — all GenAI calls: generation *and* both endpoints' embeddings. The only ML/AI runtime dependency now; nothing runs locally.
+- **LangSmith** (`app/core/tracing.py`) — optional, blank `LANGSMITH_API_KEY` = off. Records each `generate_content` call: feature, model, time, tokens, finish reason, error type, and a saved chat's random id as `thread_id`. Traces go to an agent and environment, so never also set `LANGSMITH_PROJECT`. **App traces never contain text** (questions, answers, documents, user ids, error messages), because users describe legal problems and LangSmith is another company; ask the user before changing that. `scripts/eval_chatbot.py` uses made-up questions, so it sends full text and attaches each question's pass/fail as a score. Pass `feature=` on any new `generate_content` call. Embedding calls are not recorded. Checked with a real account on 2026-12-25 (one chatbot call; test question scores only against a stand-in server).
 - **Google Translate is no longer used** (`deep-translator` removed). Gemini writes in the target language itself; the translator rejected text over 5,000 characters, so long explanations silently stayed in English.
 - **Google Calendar** (browser-side, via Google Identity Services + the Calendar REST API) — the advocate's diary. Frontend-only: the backend never sees the token. Needs `REACT_APP_GOOGLE_CLIENT_ID`; optional. See "Advocate diary" in Features.
 

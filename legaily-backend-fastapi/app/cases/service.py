@@ -157,6 +157,7 @@ async def explain_case(
             ),
             response_schema=ExplainModelReply,
             truncated_note=TRUNCATED_NOTE,
+            feature="explain judgment",
         )
         reply = parse_reply(raw or "", ExplainModelReply)
     except Exception as exc:

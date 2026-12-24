@@ -26,12 +26,14 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import List
+from uuid import uuid4
 
 from google.genai import errors as genai_errors
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.core import tracing  # noqa: E402
 from app.genai import chatbot  # noqa: E402
 from app.genai.rag import generate_content  # noqa: E402
 from app.genai.schemas import ChatTurn  # noqa: E402
@@ -88,16 +90,20 @@ def as_turn(reply) -> ChatTurn:
     return ChatTurn(role="bot", content=reply.lawyer_response, **reply.model_dump(exclude={"lawyer_response"}))
 
 
-async def converse(question: dict) -> dict:
+async def converse(question: dict, run_name: str) -> dict:
     history: List[ChatTurn] = []
     facts = []
-    for message in question["messages"]:
-        recent = chatbot.fit_history(history)
-        reply, facts = await with_retries(
-            lambda: chatbot.answer(message, recent, question["role"], facts)
-        )
-        history += [ChatTurn(role="user", content=message), as_turn(reply)]
+    with tracing.test_question(
+        test_run=run_name, question=question["id"], category=question["category"]
+    ) as traced, tracing.thread(str(uuid4())):
+        for message in question["messages"]:
+            recent = chatbot.fit_history(history)
+            reply, facts = await with_retries(
+                lambda: chatbot.answer(message, recent, question["role"], facts)
+            )
+            history += [ChatTurn(role="user", content=message), as_turn(reply)]
     return {
+        "trace_id": traced.run_id,
         "transcript": [turn.model_dump() for turn in history],
         "facts": [fact.text for fact in facts],
     }
@@ -116,11 +122,17 @@ def unexpected_sections(reply: str, question: dict) -> List[str]:
     return sorted({n for n in found if n.upper() not in known})
 
 
+def failures(entry: dict) -> List[str]:
+    return [f"- Missing: {m['text']} ({m['reason']})" for m in entry["must"] if not m["met"]] + [
+        f"- Should not: {m['text']} ({m['reason']})" for m in entry["must_not"] if m["met"]
+    ]
+
+
 def passed(entry: dict) -> bool:
     return all(m["met"] for m in entry["must"]) and not any(m["met"] for m in entry["must_not"])
 
 
-async def mark(batch: List[dict], results: dict) -> None:
+async def mark(batch: List[dict], results: dict, run_name: str) -> None:
     material = [
         {
             "id": q["id"],
@@ -134,7 +146,10 @@ async def mark(batch: List[dict], results: dict) -> None:
 
     async def call():
         raw = await generate_content(
-            json.dumps(material, ensure_ascii=False), system_instruction=MARKING, response_schema=Marks
+            json.dumps(material, ensure_ascii=False),
+            system_instruction=MARKING,
+            response_schema=Marks,
+            feature="mark test answers",
         )
         marks = {m.id: m for m in Marks.model_validate_json(raw or "").questions}
         for q in batch:
@@ -144,13 +159,18 @@ async def mark(batch: List[dict], results: dict) -> None:
                     raise ValueError(f"Incomplete marks for {q['id']}")
         return marks
 
-    marks = await with_retries(call)
+    with tracing.test_question(test_run=run_name):
+        marks = await with_retries(call)
     for q in batch:
         for kind in ("must", "must_not"):
             results[q["id"]][kind] = [
                 {"text": q[kind][m.point - 1], "met": m.met, "reason": m.reason}
                 for m in sorted(getattr(marks[q["id"]], kind), key=lambda m: m.point)
             ]
+        entry = results[q["id"]]
+        await asyncio.to_thread(
+            tracing.score, entry.get("trace_id"), passed(entry), "\n".join(failures(entry))
+        )
 
 
 def report(name: str, questions: List[dict], results: dict) -> str:
@@ -172,8 +192,7 @@ def report(name: str, questions: List[dict], results: dict) -> str:
         if passed(entry):
             continue
         lines += [f"### {q['id']} ({q['basis']})", "", f"> {q['messages'][-1]}", ""]
-        lines += [f"- Missing: {m['text']} ({m['reason']})" for m in entry["must"] if not m["met"]]
-        lines += [f"- Should not: {m['text']} ({m['reason']})" for m in entry["must_not"] if m["met"]]
+        lines += failures(entry)
         lines.append("")
     lines += ["## Sections cited that the question set doesn't list", "", "Not necessarily wrong. Look them up.", ""]
     for q in marked:
@@ -225,16 +244,17 @@ async def main() -> None:
                 print(f"  FAILED {label}: {type(exc).__name__} {str(exc)[:150]}", flush=True)
 
     async def ask(q: dict) -> None:
-        results[q["id"]] = await converse(q)
+        results[q["id"]] = await converse(q, args.name)
 
     todo = [q for q in questions if q["id"] not in results][: args.limit]
     await asyncio.gather(*(step(q["id"], lambda q=q: ask(q)) for q in todo))
     unmarked = [q for q in questions if q["id"] in results and "must" not in results[q["id"]]]
     batches = [unmarked[i : i + MARK_BATCH] for i in range(0, len(unmarked), MARK_BATCH)]
     await asyncio.gather(
-        *(step("marked " + ", ".join(q["id"] for q in b), lambda b=b: mark(b, results)) for b in batches)
+        *(step("marked " + ", ".join(q["id"] for q in b), lambda b=b: mark(b, results, args.name)) for b in batches)
     )
 
+    await asyncio.to_thread(tracing.flush, 30)
     text = report(args.name, questions, results)
     if not args.only and not problems:
         path.with_suffix(".md").write_text(text, encoding="utf-8")

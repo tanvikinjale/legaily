@@ -81,6 +81,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 | `FIREBASE_API_KEY`, `FIREBASE_STORAGE_BUCKET` | Auth and file storage |
 | `EMAIL`, `EMAIL_PASSWORD` | Gmail SMTP for share-code notifications |
 | `INDIAN_KANOON_API_TOKEN` | Live case search. Blank is fine — it falls back. |
+| `LANGSMITH_API_KEY` | Records speed, tokens and errors of Gemini calls, never what users write. Blank turns it off. |
 
 Case search's offline fallback needs a one-off build:
 
@@ -105,7 +106,7 @@ there too.
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 296 tests
+cd legaily-backend-fastapi && pytest tests/      # 304 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 

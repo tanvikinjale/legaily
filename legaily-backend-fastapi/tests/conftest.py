@@ -1,8 +1,15 @@
 """Shared fixtures."""
 import pytest
 
+from app.core.config import settings
 from app.auth.dependencies import get_current_user
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def no_langsmith(monkeypatch):
+    """A real key in .env must not send test runs to LangSmith."""
+    monkeypatch.setattr(settings, "langsmith_api_key", "")
 
 
 @pytest.fixture
