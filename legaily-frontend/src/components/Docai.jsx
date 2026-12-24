@@ -98,7 +98,10 @@ const Docai = () => {
     if (!showPreview || page !== previewPage) setIsUploading(true);
     setPreviewPage(page);
     setShowPreview(true);
-    fileCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    fileCardRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
   };
 
   const busy = activeAction !== null;
@@ -195,31 +198,20 @@ const Docai = () => {
     }
   };
 
-  // Layout follows the "doc-ai-clean-minimal" frame (Figma file
-  // CMV96xEk70INJHT4ZiW7KA, node 2:9): off-white canvas, a 480px ingress
-  // column beside a flexible operations column. Header excluded, as asked.
-  //
-  // Buttons and type deliberately do NOT follow that frame's flat #ea580c /
-  // #09090b palette — they use this app's brand tokens (gradient pills,
-  // `ink` text) so Doc.AI still looks like the rest of Legaily. The frame's
-  // neutral chrome (surface canvas, hairline card borders) is kept, since
-  // that is what gives the layout its clean feel.
   return (
-    <div className="min-h-[92vh] w-full bg-surface font-poppins lg:min-h-[calc(100vh-72px)]">
-      <div className="mx-auto max-w-[1360px] px-6 lg:px-12">
+    <div className="page">
+      <div className="page-body">
         {/* Hero banner */}
-        <div className="pb-4 pt-8">
-          <h1 className="text-[28px] font-bold leading-tight text-black">
-            Legal Document Intelligence
-          </h1>
-          <p className="mt-2 max-w-[720px] text-[14px] text-ink-muted">
-            Upload case briefs, statutory material or draft files to immediately
-            analyze, query, or restructure your legal arguments.
+        <div className="pb-5">
+          <h1 className="page-title">Understand a document</h1>
+          <p className="page-intro">
+            Upload a PDF to summarise, simplify, translate or ask questions
+            about it.
           </p>
         </div>
 
         {/* Workspace */}
-        <div className="flex flex-col gap-8 pb-12 lg:flex-row">
+        <div className="flex flex-col gap-8 lg:flex-row">
           {/* Ingress panel */}
           <div className="flex w-full flex-col gap-6 lg:w-[480px] lg:shrink-0">
             <div
@@ -234,16 +226,14 @@ const Docai = () => {
                 <p className="text-[15px] font-medium text-ink">
                   {isDragActive
                     ? "Drop the file here"
-                    : "Drag and drop case files here"}
+                    : "Drag and drop a PDF here"}
                 </p>
                 {/* The design says "PDF, DOCX, TXT", but the backend takes
                     PDFs only. */}
-                <p className="text-[12px] text-ink-muted">
-                  Supports PDF up to 40MB
-                </p>
+                <p className="text-[13px] text-ink-muted">Up to 40 MB</p>
               </div>
-              <span className="rounded-pill bg-gradient-to-r from-brand-from/80 to-brand-to px-6 py-2.5 text-[14px] font-semibold text-white">
-                Browse Files
+              <span className={file ? "btn-outline" : "btn"}>
+                {file ? "Choose another file" : "Choose a file"}
               </span>
             </div>
 
@@ -259,10 +249,10 @@ const Docai = () => {
                     strokeWidth={1.5}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-semibold text-ink">
+                    <p className="truncate text-[14px] font-semibold text-ink">
                       {file.name}
                     </p>
-                    <p className="text-[11px] text-ink-muted">
+                    <p className="text-[12px] text-ink-muted">
                       {formatSize(file.size)}
                       {uploadedAt &&
                         ` · Uploaded ${uploadedAt.toLocaleTimeString([], {
@@ -278,7 +268,7 @@ const Docai = () => {
                     compact card. The viewer is kept one click away rather
                     than dropped — reading the document while querying it is
                     the point of the page. */}
-                <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-[12px]">
+                <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-[13px]">
                   <button
                     onClick={() => {
                       // Spinner belongs to the iframe, so it starts when the
@@ -286,7 +276,7 @@ const Docai = () => {
                       if (!showPreview) setIsUploading(true);
                       setShowPreview((v) => !v);
                     }}
-                    className="flex items-center gap-1.5 font-semibold text-brand hover:underline"
+                    className="flex items-center gap-1.5 font-semibold text-brand-dark hover:underline"
                   >
                     {showPreview && isUploading && (
                       <Loader2 size={12} className="animate-spin" />
@@ -333,22 +323,19 @@ const Docai = () => {
                     <button
                       key={label}
                       onClick={() => runAction(label)}
-                      disabled={busy}
-                      className={`flex items-center gap-1.5 rounded-pill px-5 py-2.5 text-[13px] transition-opacity bg-gradient-to-r from-brand-from/80 to-brand-to font-semibold text-white ${
-                        // While one action runs it stays fully opaque; the
-                        // others fade back so it's obvious which one you're
-                        // waiting on.
-                        busy
-                          ? isRunning
-                            ? "cursor-wait opacity-100"
-                            : "cursor-not-allowed opacity-40"
-                          : "hover:opacity-90"
+                      disabled={busy || !file}
+                      // The running one stays fully visible, so it's clear
+                      // which one you're waiting on.
+                      className={`btn-outline ${
+                        isRunning
+                          ? "disabled:cursor-wait disabled:opacity-100"
+                          : ""
                       }`}
                     >
                       {isRunning ? (
-                        <Loader2 size={14} className="animate-spin" />
+                        <Loader2 size={15} className="animate-spin" />
                       ) : (
-                        <Icon size={14} />
+                        <Icon size={15} />
                       )}
                       {label}
                     </button>
@@ -356,7 +343,7 @@ const Docai = () => {
                 })}
               </div>
 
-              <label className="flex items-center gap-2 rounded-[6px] border border-line bg-white px-3 py-2 text-[12px]">
+              <label className="flex items-center gap-2 rounded-[6px] border border-line bg-white px-3 py-2 text-[13px]">
                 <span className="font-medium text-ink-muted">Answer in:</span>
                 <span className="relative flex items-center">
                   <select
@@ -387,40 +374,45 @@ const Docai = () => {
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) =>
-                  e.key === "Enter" &&
-                  runAction("Ask Question")
+                  e.key === "Enter" && runAction("Ask Question")
                 }
-                placeholder={`Ask any question about this document (e.g., "What are the termination liabilities?")`}
+                aria-label="Your question about this document"
+                placeholder={`Ask a question, e.g. "How do I end this agreement?"`}
                 className="min-w-0 flex-1 bg-transparent text-[14px] text-ink placeholder:text-ink-muted focus:outline-none"
               />
               <button
                 onClick={() => runAction("Ask Question")}
-                disabled={busy}
-                className={`flex shrink-0 items-center gap-1.5 rounded-pill bg-gradient-to-r from-brand-from/80 to-brand-to px-5 py-2 text-[13px] font-semibold text-white transition-opacity ${
-                  busy ? "cursor-not-allowed opacity-50" : "hover:opacity-90"
+                disabled={busy || !file}
+                className={`btn shrink-0 ${
+                  activeAction === "Ask Question"
+                    ? "disabled:cursor-wait disabled:opacity-100"
+                    : ""
                 }`}
               >
                 {activeAction === "Ask Question" && (
                   <Loader2 size={13} className="animate-spin" />
                 )}
-                Ask Doc AI
+                Ask
               </button>
             </div>
 
             {/* Output card */}
-            <div className="flex h-[360px] flex-col gap-4 rounded-[12px] border border-line bg-white p-6 shadow-[0px_4px_6px_rgba(0,0,0,0.03)]">
+            <div className="panel flex min-h-[360px] flex-col gap-4 p-6">
               <div className="flex shrink-0 items-center justify-between gap-3">
-                <h2 className="text-[14px] font-bold uppercase text-ink">
-                  Analysis Insights :
-                </h2>
-                <StatusPill busy={busy} action={activeAction} label={resultLabel} hasResult={Boolean(result)} />
+                <h2 className="panel-title">{resultLabel || "Answer"}</h2>
+                {result && !busy && (
+                  <span className="flex items-center gap-1.5 text-[14px] font-semibold text-emerald-700">
+                    <CircleCheck size={15} />
+                    Ready
+                  </span>
+                )}
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="flex flex-1 flex-col">
                 {busy ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-3">
+                  <div className="flex flex-1 flex-col items-center justify-center gap-3">
                     <Loader2 className="animate-spin text-brand" size={30} />
-                    <p className="text-[13px] text-ink-muted">
+                    <p className="text-[14px] text-ink-muted">
                       {activeAction === "Ask Question"
                         ? "Finding an answer…"
                         : `${activeAction} in progress…`}
@@ -428,19 +420,16 @@ const Docai = () => {
                   </div>
                 ) : result ? (
                   <>
-                    {/* <p className="text-[16px] font-semibold text-ink">
-                      {resultLabel}
-                    </p> */}
                     {resultAction === "Translate" && (
-                      <p className="mt-3 rounded-[8px] bg-brand/5 px-3 py-2 text-[12px] text-ink-muted">
-                        This is an AI translation, not a certified one. Check
-                        it against the original before relying on it.
+                      <p className="mb-3 rounded-[8px] bg-brand/5 px-3 py-2 text-[13px] text-ink-muted">
+                        This is an AI translation, not a certified one. Check it
+                        against the original before relying on it.
                       </p>
                     )}
                     {/* dir="auto": Urdu reads right to left. */}
                     <p
                       dir="auto"
-                      className="mt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-ink-muted"
+                      className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-black"
                     >
                       {result}
                     </p>
@@ -448,11 +437,11 @@ const Docai = () => {
                       <SourceList sources={sources} onOpenPage={openPage} />
                     )}
                     {writtenFor && (
-                      <p className="mt-4 text-[12px] text-ink-muted">
+                      <p className="mt-4 text-[13px] text-ink-muted">
                         Written for: {writtenFor}, from{" "}
                         <Link
                           to="/profile"
-                          className="font-semibold text-brand hover:underline"
+                          className="font-semibold text-brand-dark hover:underline"
                         >
                           your profile
                         </Link>
@@ -461,18 +450,18 @@ const Docai = () => {
                     )}
                   </>
                 ) : (
-                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
                     <p className="text-[14px] text-ink-muted">
                       {file
                         ? "Choose an action above, or ask a question about this document."
-                        : "Upload a document to get started."}
+                        : "Upload a PDF first. Your answer will appear here."}
                     </p>
                   </div>
                 )}
               </div>
 
               {error && (
-                <p className="shrink-0 text-[13px] text-red-600">{error}</p>
+                <p className="shrink-0 text-[14px] text-red-600">{error}</p>
               )}
             </div>
           </div>
@@ -484,19 +473,17 @@ const Docai = () => {
 
 const SourceList = ({ sources, onOpenPage }) => (
   <section className="mt-5 border-t border-line pt-4">
-    <h3 className="text-[13px] font-semibold text-ink">
-      From the document
-    </h3>
+    <h3 className="text-[14px] font-semibold text-ink">From the document</h3>
     <ul className="mt-3 flex flex-col gap-3">
       {sources.map(({ page, quote, status }, i) => (
         <li key={i} className="rounded-[8px] border border-line p-3">
-          <blockquote dir="auto" className="text-[13px] text-ink">
+          <blockquote dir="auto" className="text-[14px] text-ink">
             “{quote}”
           </blockquote>
-          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
             <button
               onClick={() => onOpenPage(page)}
-              className="font-semibold text-brand hover:underline"
+              className="font-semibold text-brand-dark hover:underline"
             >
               Page {page}
             </button>
@@ -509,25 +496,5 @@ const SourceList = ({ sources, onOpenPage }) => (
     </ul>
   </section>
 );
-
-// The design's static "SYSTEM IDLE" chip, wired to what the page is actually
-// doing. Also where the per-action result label lives now that the output
-// heading is fixed text.
-const StatusPill = ({ busy, action, label, hasResult }) => {
-  const state = busy
-    ? { dot: "bg-brand animate-pulse", text: `${action} RUNNING`, tone: "text-brand" }
-    : hasResult
-    ? { dot: "bg-ok", text: `${label} READY`, tone: "text-ok" }
-    : { dot: "bg-ok", text: "SYSTEM IDLE", tone: "text-ok" };
-
-  return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      <span className={`h-1.5 w-1.5 rounded-full ${state.dot}`} />
-      <span className={`text-[11px] font-semibold uppercase ${state.tone}`}>
-        {state.text}
-      </span>
-    </span>
-  );
-};
 
 export default Docai;

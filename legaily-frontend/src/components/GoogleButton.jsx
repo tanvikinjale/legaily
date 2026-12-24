@@ -23,14 +23,14 @@ const GoogleButton = ({ busy, setBusy, setError }) => {
     <>
       <div className="mt-5 flex items-center gap-3">
         <span className="h-px flex-1 bg-ink-faint/40" />
-        <span className="text-[15px] text-ink-faint/60">Or</span>
+        <span className="text-[13px] text-ink-muted">Or</span>
         <span className="h-px flex-1 bg-ink-faint/40" />
       </div>
       <button
         type="button"
         onClick={handleClick}
         disabled={busy}
-        className="mt-5 flex h-[38px] w-full items-center justify-center gap-3 rounded-[4px] border border-ink-faint/50 bg-white text-[14px] font-semibold text-ink transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-3 rounded-pill border border-ink-faint/50 bg-white text-[14px] font-semibold text-ink transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-60"
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
           <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />

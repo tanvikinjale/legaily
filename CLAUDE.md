@@ -314,7 +314,21 @@ Dependencies added across the earlier migration (`requirements.txt`): `firebase-
 
 **Historical note**: the deleted Node backend used to run this differently — through Firebase's *client* SDK server-side, with no per-request identity check at all (`getUser`/`logoutUser` read shared, process-global SDK state). `app/`'s design deliberately does not preserve that mechanism, only the response shapes. See `migration/node-backend-inventory.md` for the full original behavior, since the source itself is gone.
 
-## Figma redesign (in progress)
+## Current look: the Doc.AI style (2026-12-25)
+
+Every page except the chatbot follows `Docai.jsx`: off-white page, white panels with a hairline border, titles on the left, solid dark orange pill buttons, input on the left and results on the right. The user approved this design: https://claude.ai/artifact/PuX23zQSs4BjLKUYdfqwop. Where the Figma section below disagrees, this wins.
+
+- Shared classes are in `src/index.css`: `.page`, `.page-body`, `.page-title`, `.page-intro`, `.panel`, `.panel-title`, `.btn`, `.btn-outline`, `.field`, `.field-label`. Use them for new pages.
+- `.btn` (solid) is for a page's main action, `.btn-outline` for the rest. White text on the brand gradient was too hard to read, so don't bring the gradient back on buttons.
+- Small orange links use `text-brand-dark`; plain `brand` is too light to read on white at that size.
+- Menu names and page headings match (Case Search, Chatbot, Drafts, Diary), except Doc.AI, headed "Understand a document". Dates shown to users go through `src/api/formatDate.js`.
+- Still missing compared with a professional site: privacy policy, terms and contact pages, and telling users that their documents go to Google's Gemini.
+- `AuthCard.jsx` is the layout of the three sign-in popups.
+- **The chatbot page keeps its earlier layout**: the user tried the new one and preferred the old. Only its colours match the rest.
+- `ShareDocument.jsx` and `Translate.jsx` (both hidden) still have the old look.
+- The Hindi and Marathi example on the landing page (`MEANINGS` in `Home.jsx`) needs checking by a fluent reader.
+
+## Figma redesign (superseded by the section above)
 
 The frontend is being restyled to match a Figma design. **Visual layer only — component logic, state, and routing must stay intact.**
 
@@ -345,7 +359,6 @@ Elements in the design with no backing logic were omitted rather than shipped de
 - Auth fields are labelled **Email**, not the design's "Username" — the field is bound to an email the API validates as one.
 - **The Home newsletter form is omitted**: no endpoint exists, and shipping dead controls in a legal app is worse than omitting them.
 - `Header.jsx` keeps the **app's real routes**, not the marketing nav (Home/About Us/Contact Us/Help) shown on the Home frame — those pages don't exist. The Figma *login* frame shows this same app nav, which is where the styling came from.
-- Existing project assets (`signin.png`, `signup.png`, `logo.png`, `upload.png`) are reused instead of re-exporting the design's Freepik illustration layers. `signin.png` happens to be the same illustration the design uses.
 
 **Verify visually, not just by compiling.** Two real bugs this pass only showed up in a browser: a decorative wave that overlapped the paragraph above it, and a stray nav scrollbar. Conversely, one "horizontal overflow" turned out to be a mid-render screenshot — measure the DOM (`scrollWidth` vs `clientWidth`, element rects) before changing layout. `CI=true npx react-scripts build` treats warnings as errors and is a good gate; the only warnings left are in the two not-yet-redesigned files.
 

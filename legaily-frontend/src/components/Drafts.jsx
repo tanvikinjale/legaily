@@ -2,12 +2,12 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { useSearchParams } from "react-router-dom";
 import {
   BookmarkPlus,
+  CloudUpload,
   Download,
   FileText,
   Loader2,
   Search,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { authFetch } from "../api/client";
@@ -357,32 +357,17 @@ const Drafts = () => {
   const filteredMine = mine.filter((t) => matches(t.name));
   const filteredLibrary = library.filter((t) => matches(t.name));
 
-  const pill =
-    "flex items-center gap-2 h-[39px] rounded-pill px-5 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50";
-
   return (
-    <div className="relative min-h-[92vh] w-full overflow-hidden bg-white p-6 font-poppins lg:min-h-[calc(100vh-72px)] lg:p-8">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-40 top-20 h-[472px] w-[547px] opacity-50"
-        style={{
-          background:
-            "radial-gradient(closest-side, rgba(255,143,39,0.45), rgba(255,255,255,0) 100%)",
-        }}
-      />
-
-      <div className="relative mx-auto flex h-full max-w-[1360px] flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="page">
+      <div className="page-body flex flex-col">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-[28px] font-bold text-black">Draft Editor</h1>
-            <p className="text-[14px] text-ink-muted">
+            <h1 className="page-title">Drafts</h1>
+            <p className="page-intro">
               Start from a common template, your own, or a blank page.
             </p>
           </div>
-          <button
-            onClick={startBlank}
-            className="flex h-[42px] items-center gap-2 rounded-pill border-2 border-brand px-5 text-[15px] font-semibold text-brand transition-colors hover:bg-brand/5"
-          >
+          <button onClick={startBlank} className="btn-outline">
             <FileText size={16} />
             Blank draft
           </button>
@@ -390,7 +375,7 @@ const Drafts = () => {
 
         {(error || notice) && (
           <div
-            className={`mt-4 flex items-start justify-between gap-4 rounded-[14px] px-4 py-3 text-[13px] ${
+            className={`mt-4 flex items-start justify-between gap-4 rounded-[8px] px-4 py-3 text-[14px] ${
               error ? "bg-red-50 text-red-700" : "bg-brand/5 text-ink-muted"
             }`}
             role={error ? "alert" : undefined}
@@ -411,7 +396,7 @@ const Drafts = () => {
 
         <div className="mt-5 grid flex-1 gap-6 lg:min-h-0 lg:grid-cols-[320px_1fr]">
           {/* Template picker ------------------------------------------- */}
-          <div className="flex flex-col rounded-[19px] border border-ink-faint/25 bg-white p-5 shadow-brand-card lg:min-h-0">
+          <div className="flex min-w-0 flex-col lg:min-h-0">
             <div className="relative shrink-0">
               <Search
                 size={15}
@@ -422,9 +407,30 @@ const Drafts = () => {
                 placeholder="Search drafts and templates"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="h-[39px] w-full rounded-[20px] border-2 border-brand pl-10 pr-4 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand"
+                className="field pl-10"
               />
             </div>
+
+            {userId && (
+                  <label className="mt-4 flex min-h-[84px] shrink-0 cursor-pointer items-center justify-center gap-3 rounded-[24px] border-2 border-dashed border-brand bg-white px-4 text-[14px] font-medium text-ink transition-colors focus-within:bg-brand/5 hover:bg-brand/5">
+                    {busy === "upload" ? (
+                      <Loader2 size={24} className="animate-spin" />
+                    ) : (
+                      <CloudUpload size={26} strokeWidth={1.5} className="text-brand" />
+                    )}
+                    {busy === "upload" ? "Importing…" : "Upload a Word file"}
+                    <input
+                      type="file"
+                      accept=".docx,.txt"
+                      className="sr-only"
+                      onChange={(e) => {
+                        uploadTemplate(e.target.files[0]);
+                        // Reset so re-picking the same file fires onChange.
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+            )}
 
             <div className="mt-4 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1 max-lg:max-h-[360px]">
               {busy === "templates" && (
@@ -451,27 +457,8 @@ const Drafts = () => {
 
               {userId && (
                 <Group title="My templates">
-                  <label className="mb-2 flex cursor-pointer items-center gap-2 rounded-[12px] border border-dashed border-brand/60 px-3 py-2 text-[13px] font-semibold text-brand transition-colors hover:bg-brand/5">
-                    {busy === "upload" ? (
-                      <Loader2 size={15} className="animate-spin" />
-                    ) : (
-                      <Upload size={15} />
-                    )}
-                    {busy === "upload" ? "Importing…" : "Upload a Word file"}
-                    <input
-                      type="file"
-                      accept=".docx,.txt"
-                      className="hidden"
-                      onChange={(e) => {
-                        uploadTemplate(e.target.files[0]);
-                        // Reset so re-picking the same file fires onChange.
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-
                   {filteredMine.length === 0 ? (
-                    <p className="px-1 text-[13px] text-ink-faint">
+                    <p className="px-3 text-[14px] text-ink-muted">
                       Nothing saved yet. Upload a Word file, or open a draft
                       and use “Save as template”.
                     </p>
@@ -518,7 +505,7 @@ const Drafts = () => {
           </div>
 
           {/* Editor ---------------------------------------------------- */}
-          <div className="flex flex-col rounded-[19px] border border-ink-faint/25 bg-white p-5 shadow-brand-card lg:min-h-0">
+          <div className="panel flex min-w-0 flex-col self-start overflow-hidden lg:min-h-[640px]">
             {!activeId ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
                 <FileText size={40} className="text-ink-faint" />
@@ -528,7 +515,7 @@ const Drafts = () => {
               </div>
             ) : (
               <>
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
                   <input
                     value={activeName}
                     maxLength={200}
@@ -538,14 +525,15 @@ const Drafts = () => {
                     }}
                     aria-label="Draft name"
                     disabled={busy === "template"}
-                    className="min-w-0 flex-1 border-b border-transparent bg-transparent text-[17px] font-bold text-ink hover:border-ink-faint/40 focus:border-brand focus:outline-none"
+                    className="min-h-[36px] min-w-0 flex-1 basis-[200px] border-b border-transparent bg-transparent text-[17px] font-semibold text-black hover:border-line focus:border-brand focus:outline-none"
                   />
+                  <SaveStatus status={autosave.status} />
                 </div>
 
                 {(autosave.status === "conflict" || autosave.status === "error" || blocked) && (
                   <div
                     role="alert"
-                    className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] bg-red-50 px-4 py-3 text-[13px] text-red-700"
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-red-50 px-4 py-3 text-[14px] text-red-700"
                   >
                     <span>
                       {autosave.message ||
@@ -595,20 +583,17 @@ const Drafts = () => {
                   />
                 </Suspense>
 
-                <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
-                  <div className="text-[12px] text-ink-muted">
-                    <SaveStatus status={autosave.status} />
-                    <p>
-                      A starting point, not legal advice — review every clause
-                      before use.
-                    </p>
-                  </div>
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
+                  <p className="text-[13px] text-ink-muted">
+                    A starting point, not legal advice. Review every clause
+                    before use.
+                  </p>
                   <div className="flex flex-wrap gap-3">
                     {userId && (
                       <button
                         onClick={() => setSaveAsOpen(true)}
                         disabled={!content.trim()}
-                        className="flex h-[39px] items-center gap-2 rounded-pill border-2 border-brand px-5 text-[15px] font-semibold text-brand transition-colors hover:bg-brand/5 disabled:opacity-40"
+                        className="btn-outline"
                       >
                         <BookmarkPlus size={17} />
                         Save as template
@@ -619,7 +604,7 @@ const Drafts = () => {
                         key={type}
                         onClick={() => downloadEditedFile(type)}
                         disabled={Boolean(busy)}
-                        className={`${pill} bg-brand-gradient`}
+                        className="btn"
                       >
                         {busy === type ? (
                           <Loader2 size={17} className="animate-spin" />
@@ -653,7 +638,7 @@ const Drafts = () => {
 
 const Group = ({ title, children }) => (
   <div>
-    <h2 className="mb-2 px-1 text-[12px] font-bold uppercase tracking-wide text-ink-faint">
+    <h2 className="mb-1.5 px-3 text-[13px] font-semibold text-ink-muted">
       {title}
     </h2>
     <div className="space-y-1">{children}</div>
@@ -669,7 +654,16 @@ const SAVE_STATUS = {
 };
 
 const SaveStatus = ({ status }) => (
-  <p role="status" className="font-semibold">
+  <p
+    role="status"
+    className={`text-[13px] font-semibold ${
+      status === "saved"
+        ? "text-emerald-700"
+        : status === "error" || status === "conflict"
+          ? "text-red-600"
+          : "text-ink-muted"
+    }`}
+  >
     {SAVE_STATUS[status] || "Saves by itself once you make a change"}
   </p>
 );
@@ -679,26 +673,26 @@ const TemplateButton = ({ template, active, onOpen, onDelete, confirmDelete }) =
 
   return (
     <div
-      className={`group flex items-start gap-2 rounded-[12px] px-3 py-2 transition-colors ${
+      className={`group flex items-start gap-2 rounded-[8px] px-3 py-2 transition-colors ${
         active ? "bg-brand/10" : "hover:bg-ink-faint/5"
       }`}
     >
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
         <span
           className={`block truncate text-[14px] ${
-            active ? "font-semibold text-brand" : "text-ink"
+            active ? "font-semibold text-brand-dark" : "text-ink"
           }`}
         >
           {template.name}
         </span>
         {template.description && (
-          <span className="block truncate text-[12px] text-ink-faint">
+          <span className="block truncate text-[13px] text-ink-muted">
             {template.description}
           </span>
         )}
       </button>
       {asking ? (
-        <span className="flex shrink-0 gap-3 text-[13px] font-semibold">
+        <span className="flex shrink-0 gap-3 text-[14px] font-semibold">
           <button onClick={onDelete} className="text-red-600">
             Delete
           </button>
@@ -730,11 +724,11 @@ const SaveAsDialog = ({ defaultName, busy, onCancel, onSave }) => {
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-[440px] rounded-[24px] bg-white p-6 shadow-brand-glow"
+        className="w-full max-w-[440px] rounded-[12px] bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-[19px] font-bold text-black">Save as template</h2>
-        <p className="mt-1 text-[13px] text-ink-muted">
+        <p className="mt-1 text-[14px] text-ink-muted">
           Keeps the current text so you can reuse it later.
         </p>
         <input
@@ -743,19 +737,19 @@ const SaveAsDialog = ({ defaultName, busy, onCancel, onSave }) => {
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && name.trim() && onSave(name)}
           placeholder="Template name"
-          className="mt-4 h-[41px] w-full rounded-[20px] border-2 border-brand px-4 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand"
+          className="field mt-4"
         />
         <div className="mt-5 flex justify-end gap-3">
           <button
             onClick={onCancel}
-            className="h-[40px] rounded-pill border border-ink-muted px-5 text-[15px] font-semibold text-ink transition-colors hover:bg-black/5"
+            className="btn-outline"
           >
             Cancel
           </button>
           <button
             onClick={() => onSave(name)}
             disabled={!name.trim() || busy}
-            className="flex h-[40px] items-center gap-2 rounded-pill bg-gradient-to-r from-brand-from/80 to-brand-to px-6 text-[15px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="btn"
           >
             {busy && <Loader2 size={16} className="animate-spin" />}
             Save

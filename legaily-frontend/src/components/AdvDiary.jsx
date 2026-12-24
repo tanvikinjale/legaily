@@ -140,21 +140,12 @@ const AdvDiary = () => {
   const shown = dialog && (matters.find((m) => m.id === dialog.matter.id) || dialog.matter);
 
   return (
-    <div className="relative min-h-[92vh] w-full overflow-hidden bg-white p-4 font-poppins sm:p-6 lg:min-h-[calc(100vh-72px)] lg:p-8">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -left-40 bottom-0 h-[472px] w-[547px] opacity-50"
-        style={{
-          background:
-            "radial-gradient(closest-side, rgba(255,143,39,0.45), rgba(255,255,255,0) 100%)",
-        }}
-      />
-
-      <div className="relative mx-auto max-w-[1360px]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="page">
+      <div className="page-body">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-[28px] font-bold text-black">Advocate&apos;s Diary</h1>
-            <p className="text-[14px] text-ink-muted">
+            <h1 className="page-title">Diary</h1>
+            <p className="page-intro">
               {diary.matters === null
                 ? "Loading…"
                 : `${matters.length} matter${matters.length === 1 ? "" : "s"} · ${todays.length} today`}
@@ -166,7 +157,7 @@ const AdvDiary = () => {
             <button
               onClick={() => setDialog({ type: "edit", matter: newMatter() })}
               disabled={diary.matters === null}
-              className="flex h-[42px] items-center gap-2 rounded-pill bg-brand-gradient px-6 text-[15px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="btn"
             >
               <Plus size={17} />
               New matter
@@ -175,7 +166,7 @@ const AdvDiary = () => {
         </div>
 
         {diary.failed && (
-          <p role="alert" className="mt-4 rounded-[14px] bg-red-50 px-4 py-3 text-[13px] text-red-700">
+          <p role="alert" className="mt-4 rounded-[8px] bg-red-50 px-4 py-3 text-[14px] text-red-700">
             {diary.matters === null
               ? "Could not load your diary. "
               : "Could not refresh your diary, so this may be out of date. "}
@@ -188,7 +179,7 @@ const AdvDiary = () => {
         {notice && (
           <div
             role="status"
-            className="mt-4 flex items-start justify-between gap-4 rounded-[14px] bg-brand/5 px-4 py-3 text-[13px] text-ink"
+            className="mt-4 flex items-start justify-between gap-4 rounded-[8px] bg-brand/5 px-4 py-3 text-[14px] text-ink"
           >
             <span>{notice}</span>
             <button
@@ -212,8 +203,8 @@ const AdvDiary = () => {
           />
         )}
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-3">
-          <div className="rounded-[19px] border border-ink-faint/25 bg-white p-3 shadow-brand-card sm:p-5 lg:col-span-2">
+        <div className="mt-6 grid items-start gap-6 lg:grid-cols-3">
+          <div className="panel min-w-0 p-3 sm:p-5 lg:col-span-2">
             <Calendar
               localizer={localizer}
               events={calendarEvents}
@@ -249,10 +240,14 @@ const AdvDiary = () => {
                 }`
               }
             />
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-muted">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-muted">
               <span className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-brand-gradient" />
+                <span className="h-3 w-3 rounded bg-[#cf3a14]" />
                 Your hearings
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-[#e4e4e7]" />
+                Past
               </span>
               {google.events.length > 0 && (
                 <span className="flex items-center gap-2">
@@ -266,21 +261,21 @@ const AdvDiary = () => {
 
           <div className="flex min-w-0 flex-col gap-6">
             {late.length > 0 && (
-              <SidePanel title="Needs a next date" count={late.length} icon={AlertCircle}>
+              <SidePanel title="Needs a next date" count={late.length} icon={AlertCircle} urgent>
                 <div className="max-h-[300px] space-y-3 overflow-y-auto">
                   {late.map((matter) => (
-                    <div key={matter.id} className="rounded-[14px] bg-red-50 px-3 py-2">
+                    <div key={matter.id} className="border-t border-line pt-2.5 first:border-0 first:pt-0">
                       <button
                         onClick={() => show(matter)}
                         className="block w-full truncate text-left text-[14px] font-semibold text-ink hover:underline"
                       >
                         {matterTitle(matter)}
                       </button>
-                      <p className="flex flex-wrap justify-between gap-x-3 text-[12px] text-ink-muted">
+                      <p className="flex flex-wrap justify-between gap-x-3 text-[13px] text-ink-muted">
                         Last heard {formatHearing({ date: lastHearing(matter).date })}
                         <button
                           onClick={() => setDialog({ type: "outcome", matter })}
-                          className="font-semibold text-brand hover:underline"
+                          className="font-semibold text-brand-dark hover:underline"
                         >
                           Record outcome
                         </button>
@@ -317,7 +312,7 @@ const AdvDiary = () => {
                   placeholder="Search matter or party"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="h-[39px] w-full rounded-[20px] border-2 border-brand pl-10 pr-4 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand"
+                  className="field pl-10"
                 />
               </div>
               {diary.matters !== null && listed.length === 0 && (
@@ -337,7 +332,7 @@ const AdvDiary = () => {
                     <span className="block truncate text-[14px] font-semibold text-ink">
                       {matterTitle(matter)}
                     </span>
-                    <span className="block text-[12px] text-ink-muted">
+                    <span className="block text-[13px] text-ink-muted">
                       {matter.closed ? "Closed · last " : ""}
                       {formatHearing(lastHearing(matter))}
                     </span>
@@ -515,7 +510,7 @@ const GooglePanel = ({ google }) => {
     return (
       <span
         title="Set REACT_APP_GOOGLE_CLIENT_ID in legaily-frontend/.env.local — see src/api/googleCalendar.js"
-        className="flex h-[42px] items-center gap-2 rounded-pill border border-ink-faint/40 px-4 text-[13px] text-ink-muted"
+        className="flex h-[42px] items-center gap-2 rounded-pill border border-ink-faint/40 px-4 text-[14px] text-ink-muted"
       >
         <CalendarDays size={15} />
         Google Calendar not configured
@@ -525,7 +520,7 @@ const GooglePanel = ({ google }) => {
 
   if (google.state === "connected") {
     return (
-      <div className="flex min-h-[42px] items-center gap-3 rounded-pill border border-green-600/40 bg-green-50 px-4 text-[13px] text-green-800">
+      <div className="flex min-h-[42px] items-center gap-3 rounded-pill border border-green-600/40 bg-green-50 px-4 text-[14px] text-green-800">
         <Check size={15} />
         Google Calendar connected
         <button
@@ -545,7 +540,7 @@ const GooglePanel = ({ google }) => {
       onClick={expired ? google.reconnect : google.connect}
       disabled={busy}
       title="Your upcoming hearings are copied to your Google Calendar, with reminders. Notes and outcomes are not."
-      className="flex min-h-[42px] items-center gap-2 rounded-pill border-2 border-brand px-5 text-[14px] font-semibold text-brand transition-colors hover:bg-brand/5 disabled:cursor-wait disabled:opacity-60"
+      className="btn-outline"
     >
       {busy ? <Loader2 size={15} className="animate-spin" /> : <CalendarDays size={15} />}
       {expired ? "Reconnect Google Calendar" : "Connect Google Calendar"}
@@ -599,7 +594,7 @@ const OldEntries = ({ userId, diary, onDone }) => {
 
   const count = entries.length;
   return (
-    <div className="mt-4 rounded-[14px] border border-brand/30 bg-brand/5 px-4 py-3 text-[13px] text-ink">
+    <div className="mt-4 rounded-[8px] border border-brand/30 bg-brand/5 px-4 py-3 text-[14px] text-ink">
       <p>
         {count === 1 ? "1 diary entry is" : `${count} diary entries are`} saved only in this
         browser. If {count === 1 ? "it is" : "they are"} yours, add{" "}
@@ -621,7 +616,7 @@ const OldEntries = ({ userId, diary, onDone }) => {
         </p>
       )}
       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-semibold">
-        <button onClick={add} disabled={busy} className="flex items-center gap-1.5 text-brand hover:underline">
+        <button onClick={add} disabled={busy} className="flex items-center gap-1.5 text-brand-dark hover:underline">
           {busy && <Loader2 size={13} className="animate-spin" />}
           Add to my account
         </button>
@@ -638,13 +633,13 @@ const OldEntries = ({ userId, diary, onDone }) => {
 
 /* Small pieces --------------------------------------------------------- */
 
-const SidePanel = ({ title, count, icon: Icon, children }) => (
-  <div className="rounded-[19px] border border-ink-faint/25 bg-white p-5 shadow-brand-card">
-    <h2 className="mb-3 flex items-center gap-2 text-[16px] font-semibold text-ink">
-      {Icon && <Icon size={17} className="text-red-600" />}
+const SidePanel = ({ title, count, icon: Icon, urgent, children }) => (
+  <div className={`panel p-5 ${urgent ? "border-brand/40 bg-[#fff8f5]" : ""}`}>
+    <h2 className="panel-title mb-3 flex items-center gap-2">
+      {Icon && <Icon size={17} className="text-brand-dark" />}
       {title}
       {count > 0 && (
-        <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[12px] font-bold text-brand">
+        <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[13px] font-bold text-brand-dark">
           {count}
         </span>
       )}
@@ -658,14 +653,14 @@ const Empty = ({ children }) => <p className="text-[14px] text-ink-muted">{child
 const HearingRow = ({ matter, hearing, highlight, onOpen }) => (
   <button
     onClick={() => onOpen(matter)}
-    className={`block w-full rounded-[14px] px-3 py-2 text-left transition-colors hover:bg-brand/10 ${
+    className={`block w-full rounded-[8px] px-3 py-2 text-left transition-colors hover:bg-brand/10 ${
       highlight ? "bg-brand/5" : "bg-ink-faint/5"
     }`}
   >
     <span className="block truncate text-[14px] font-semibold text-ink">
       {matterTitle(matter)}
     </span>
-    <span className="block text-[12px] text-ink-muted">
+    <span className="block text-[13px] text-ink-muted">
       {formatHearing(hearing, "ddd D MMM")}
       {hearing.stage && ` · ${hearing.stage}`}
     </span>

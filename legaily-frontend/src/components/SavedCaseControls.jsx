@@ -12,7 +12,7 @@ export const SaveButton = ({ entry, onSave, onRemove, showLabel = false }) => {
 
   if (confirming && isSaved) {
     return (
-      <span className="flex shrink-0 flex-wrap items-center gap-2 text-[13px] text-ink">
+      <span className="flex shrink-0 flex-wrap items-center gap-2 text-[14px] text-ink">
         Remove this case and its note?
         <button
           onClick={() => {
@@ -43,7 +43,7 @@ export const SaveButton = ({ entry, onSave, onRemove, showLabel = false }) => {
       }}
       aria-label={label}
       title={label}
-      className="flex shrink-0 items-center gap-1.5 rounded-full p-1.5 text-[13px] font-semibold text-ink-muted transition-colors hover:text-brand"
+      className="flex shrink-0 items-center gap-1.5 rounded-full p-1.5 text-[14px] font-semibold text-ink-muted transition-colors hover:text-brand"
     >
       <Star size={18} className={isSaved ? "fill-brand text-brand" : ""} />
       {showLabel && (isSaved ? "Saved" : "Save")}
@@ -72,7 +72,7 @@ export const CaseNote = ({ note, onSave }) => {
 
   if (draft === null) {
     return (
-      <div className="mt-3 text-[13px]">
+      <div className="mt-3 text-[14px]">
         {note && (
           <p
             dir="auto"
@@ -83,7 +83,7 @@ export const CaseNote = ({ note, onSave }) => {
         )}
         <button
           onClick={() => setDraft(note || "")}
-          className="font-semibold text-brand hover:underline"
+          className="font-semibold text-brand-dark hover:underline"
         >
           {note ? "Edit note" : "Add a note"}
         </button>
@@ -104,12 +104,12 @@ export const CaseNote = ({ note, onSave }) => {
         placeholder="Why this case matters to you. Only you can see this."
         className="w-full rounded-[8px] border border-line px-3 py-2 text-[14px] text-ink focus:border-brand focus:outline-none"
       />
-      {error && <p className="text-[13px] text-red-600">{error}</p>}
-      <div className="mt-1 flex items-center gap-4 text-[13px]">
+      {error && <p className="text-[14px] text-red-600">{error}</p>}
+      <div className="mt-1 flex items-center gap-4 text-[14px]">
         <button
           onClick={submit}
           disabled={saving}
-          className="flex items-center gap-1.5 font-semibold text-brand hover:underline disabled:opacity-60"
+          className="flex items-center gap-1.5 font-semibold text-brand-dark hover:underline disabled:opacity-60"
         >
           {saving && <Loader2 size={13} className="animate-spin" />}
           Save note

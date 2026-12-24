@@ -109,11 +109,11 @@ const DraftText = ({ value, onChange, disabled }) => {
   }, [editor, disabled]);
 
   return (
-    <div className="mt-4 flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-[16px] border-2 border-ink-faint/25 bg-white focus-within:border-brand lg:min-h-0">
+    <div className="flex min-h-[320px] flex-1 flex-col">
       {editor && <Toolbar editor={editor} disabled={disabled} />}
       <EditorContent
         editor={editor}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto max-lg:max-h-[65vh]"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-black/5 max-lg:max-h-[65vh] lg:max-h-[70vh]"
       />
     </div>
   );
@@ -149,7 +149,7 @@ const Toolbar = ({ editor, disabled }) => {
     <div
       role="toolbar"
       aria-label="Formatting"
-      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-ink-faint/25 px-3 py-2"
+      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-3 py-2"
     >
       {buttons.map((button, index) => {
         if (!button) {
@@ -167,7 +167,7 @@ const Toolbar = ({ editor, disabled }) => {
             onMouseDown={(e) => e.preventDefault()} // keep the selection
             onClick={onClick}
             className={`rounded-[8px] p-2 transition-colors disabled:opacity-30 ${
-              pressed ? "bg-brand/10 text-brand" : "text-ink hover:bg-ink-faint/10"
+              pressed ? "bg-brand/10 text-brand-dark" : "text-ink hover:bg-ink-faint/10"
             }`}
           >
             <Icon size={17} />

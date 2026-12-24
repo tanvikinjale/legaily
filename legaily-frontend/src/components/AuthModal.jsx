@@ -55,7 +55,7 @@ const AuthModal = ({ label, children }) => {
         e.preventDefault();
         close();
       }}
-      className="m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-black/30 p-0 font-jakarta backdrop-blur-md backdrop:bg-transparent"
+      className="m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-black/30 p-0 font-poppins backdrop-blur-md backdrop:bg-transparent"
     >
       {/* mousedown, not click: selecting text in a field and letting go
           outside the card must not close the popup. */}
@@ -63,7 +63,7 @@ const AuthModal = ({ label, children }) => {
         onMouseDown={closeIfOutside}
         className="flex min-h-full items-center justify-center p-4"
       >
-        <div className="relative w-full max-w-[802px]">
+        <div className="relative w-full max-w-[860px]">
           {children}
           {/* Last in the DOM so the email field gets the initial focus. */}
           <button

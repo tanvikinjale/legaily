@@ -25,7 +25,7 @@ const CitedSections = ({ sections }) => {
                   href={`${s.source}#page=${s.page}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-2 inline-block text-brand underline"
+                  className="mt-2 inline-block text-brand-dark underline"
                 >
                   Open in the Gazette of India (page {s.page})
                 </a>

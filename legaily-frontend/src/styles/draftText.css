@@ -1,13 +1,32 @@
 /* The draft editor's page, close to how the PDF looks. */
 .draft-text {
-  flex: 1;
-  padding: 24px 28px;
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  width: calc(100% - 24px);
+  max-width: 800px;
+  min-height: 480px;
+  margin: 12px auto;
+  padding: 24px 20px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
   outline: none;
   color: #1f1f1f;
   font-family: "Times New Roman", Times, "Noto Serif", serif;
   font-size: 17px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.draft-text:focus {
+  box-shadow: 0 0 0 1px #ff512f;
+}
+
+@media (min-width: 640px) {
+  .draft-text {
+    width: calc(100% - 56px);
+    margin: 28px auto;
+    padding: 48px 52px;
+  }
 }
 
 .draft-text p {

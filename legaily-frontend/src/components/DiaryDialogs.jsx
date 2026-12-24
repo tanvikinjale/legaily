@@ -10,14 +10,11 @@ import {
   todayString,
 } from "../api/diary";
 
-const FIELD =
-  "mt-1.5 h-[42px] w-full rounded-[12px] border border-ink-faint/50 bg-white px-4 text-[14px] font-normal text-ink placeholder:text-ink-faint focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand";
-const AREA = `${FIELD} h-auto min-h-[90px] py-3`;
-const LABEL = "block text-[13px] font-semibold text-ink";
-const PRIMARY =
-  "flex h-[42px] items-center gap-2 rounded-pill bg-brand-gradient px-6 text-[15px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50";
-const SECONDARY =
-  "flex h-[42px] items-center gap-2 rounded-pill border border-ink-muted px-5 text-[15px] font-semibold text-ink transition-colors hover:bg-black/5";
+const FIELD = "field mt-1.5";
+const AREA = `${FIELD} min-h-[90px] py-3`;
+const LABEL = "field-label";
+const PRIMARY = "btn";
+const SECONDARY = "btn-outline";
 
 /** A native <dialog>, so focus stays inside and Esc closes it. Clicking
  *  outside does nothing: that would lose what was typed. */
@@ -39,7 +36,7 @@ const Dialog = ({ title, onClose, children }) => {
         e.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-[600px] overflow-y-auto outline-none rounded-[24px] bg-white p-6 font-poppins shadow-brand-glow backdrop:bg-black/40"
+      className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-[600px] overflow-y-auto outline-none rounded-[12px] bg-white p-6 font-poppins shadow-xl backdrop:bg-black/40"
     >
       <div className="flex items-start justify-between gap-4">
         <h2 className="min-w-0 break-words text-[20px] font-bold text-black">{title}</h2>
@@ -110,7 +107,7 @@ const useSaving = () => {
 const FormButtons = ({ saving, error, onCancel, label }) => (
   <>
     {error && (
-      <p role="alert" className="mt-4 rounded-[12px] bg-red-50 px-4 py-3 text-[13px] text-red-700">
+      <p role="alert" className="mt-4 rounded-[8px] bg-red-50 px-4 py-3 text-[14px] text-red-700">
         {error}
       </p>
     )}
@@ -179,7 +176,7 @@ export const MatterForm = ({ matter, hasFile, onSave, onClose }) => {
         </h3>
         <div className="mt-2 space-y-3">
           {draft.hearings.map((hearing) => (
-            <div key={hearing.id} className={isNew ? "" : "rounded-[14px] bg-ink-faint/5 p-3"}>
+            <div key={hearing.id} className={isNew ? "" : "rounded-[8px] bg-ink-faint/5 p-3"}>
               <HearingFields hearing={hearing} onChange={setHearing} required />
               {!isNew && (
                 <div className="mt-3 flex items-end gap-3">
@@ -216,7 +213,7 @@ export const MatterForm = ({ matter, hasFile, onSave, onClose }) => {
             <button
               type="button"
               onClick={() => setDraft({ ...draft, hearings: [...draft.hearings, newHearing()] })}
-              className="flex items-center gap-1.5 text-[14px] font-semibold text-brand hover:underline"
+              className="flex items-center gap-1.5 text-[14px] font-semibold text-brand-dark hover:underline"
             >
               <Plus size={16} /> Add a hearing
             </button>
@@ -236,12 +233,12 @@ export const MatterForm = ({ matter, hasFile, onSave, onClose }) => {
         <div className="mt-4">
           <span className={LABEL}>PDF</span>
           {hasFile && file === undefined ? (
-            <p className="mt-1.5 text-[13px] text-ink-muted">
+            <p className="mt-1.5 text-[14px] text-ink-muted">
               A PDF is attached.{" "}
               <button
                 type="button"
                 onClick={() => setFile(null)}
-                className="font-semibold text-brand hover:underline"
+                className="font-semibold text-brand-dark hover:underline"
               >
                 Remove or replace
               </button>
@@ -252,10 +249,10 @@ export const MatterForm = ({ matter, hasFile, onSave, onClose }) => {
               accept="application/pdf"
               aria-label="Attach a PDF"
               onChange={(e) => setFile(e.target.files[0] || (hasFile ? null : undefined))}
-              className="mt-1.5 w-full text-[13px] text-ink-muted file:mr-3 file:rounded-pill file:border-0 file:bg-brand/10 file:px-4 file:py-2 file:text-[13px] file:font-semibold file:text-brand hover:file:bg-brand/20"
+              className="mt-1.5 w-full text-[14px] text-ink-muted file:mr-3 file:rounded-pill file:border-0 file:bg-brand/10 file:px-4 file:py-2 file:text-[14px] file:font-semibold file:text-brand hover:file:bg-brand/20"
             />
           )}
-          <p className="mt-1.5 text-[12px] text-ink-muted">
+          <p className="mt-1.5 text-[13px] text-ink-muted">
             The PDF stays in this browser only. Everything else is saved to your account.
           </p>
         </div>
@@ -307,7 +304,7 @@ export const OutcomeForm = ({ matter, onSave, onClose }) => {
         </label>
 
         <fieldset className="mt-4 space-y-3">
-          <legend className="mb-2 text-[13px] font-semibold text-ink">What&apos;s next?</legend>
+          <legend className="mb-2 text-[14px] font-semibold text-ink">What&apos;s next?</legend>
           {choice("next", "There is a next date")}
           {then === "next" && (
             <div className="pl-6">
@@ -343,13 +340,13 @@ export const MatterDetails = ({
   return (
     <Dialog title={matterTitle(matter)} onClose={onClose}>
       {matter.closed && (
-        <p className="mt-2 text-[13px] text-ink-muted">
+        <p className="mt-2 text-[14px] text-ink-muted">
           This case is closed.{" "}
           <button
             type="button"
             disabled={saving}
             onClick={() => run(onReopen)}
-            className="font-semibold text-brand hover:underline"
+            className="font-semibold text-brand-dark hover:underline"
           >
             Reopen it
           </button>
@@ -366,13 +363,13 @@ export const MatterDetails = ({
                 <span className="font-normal text-ink-muted"> · {hearing.stage}</span>
               )}
               {hearing.date > today && (
-                <span className="ml-2 rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-bold text-brand">
+                <span className="ml-2 rounded-full bg-brand/10 px-2 py-0.5 text-[12px] font-bold text-brand">
                   Upcoming
                 </span>
               )}
             </p>
             {(hearing.outcome || hearing.date < today) && (
-              <p className="whitespace-pre-wrap break-words text-[13px] text-ink-muted">
+              <p className="whitespace-pre-wrap break-words text-[14px] text-ink-muted">
                 {hearing.outcome || "Nothing recorded"}
               </p>
             )}
@@ -383,14 +380,14 @@ export const MatterDetails = ({
       {matter.notes && (
         <>
           <h3 className="mt-5 text-[15px] font-bold text-ink">Notes</h3>
-          <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">
+          <p className="mt-1 whitespace-pre-wrap break-words text-[14px] text-ink">
             {matter.notes}
           </p>
         </>
       )}
 
       {hasFile && (
-        <div className="mt-5 flex flex-wrap items-center gap-4 text-[13px] font-semibold text-brand">
+        <div className="mt-5 flex flex-wrap items-center gap-4 text-[14px] font-semibold text-brand-dark">
           <button type="button" onClick={onViewFile} className="flex items-center gap-1.5 hover:underline">
             <Eye size={15} /> View PDF
           </button>
@@ -401,7 +398,7 @@ export const MatterDetails = ({
       )}
 
       {error && (
-        <p role="alert" className="mt-4 rounded-[12px] bg-red-50 px-4 py-3 text-[13px] text-red-700">
+        <p role="alert" className="mt-4 rounded-[8px] bg-red-50 px-4 py-3 text-[14px] text-red-700">
           {error}
         </p>
       )}

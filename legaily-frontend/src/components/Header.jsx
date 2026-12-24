@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom"; // Import Link, useLocation, and useNavigate from react-router-dom
-import { LogOut, Menu, User, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, User, X } from "lucide-react";
 import logo from "../assets/logo.png"; // Assuming you have a logo image
 import { logOut, useAuth } from "../auth/AuthContext";
 
@@ -45,7 +45,7 @@ const Header = () => {
     ["Chatbot", "/query-page"],
     // Sharing (/share) is hidden for now: see "Document sharing" in CLAUDE.md.
     ["Drafts", "/drafts"],
-    ["Adv.Diary", "/adv.diary"],
+    ["Diary", "/adv.diary"],
   ];
 
   // Function to handle logout
@@ -74,9 +74,9 @@ const Header = () => {
     // the phantom scrollbar that calc was added to remove. A shadow paints
     // outside the box and costs no layout.
     <header className="sticky top-0 z-40 bg-white font-poppins shadow-[0_1px_0_0_rgba(154,154,154,0.25)]">
-      <div className="container mx-auto flex items-center justify-between gap-4 px-4 py-2">
+      <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-4 px-4 py-1 sm:px-6 lg:px-12">
         <Link to="/" className="flex-shrink-0">
-          <img src={logo} alt="Legaily Logo" className="h-14 w-auto" />
+          <img src={logo} alt="Legaily Logo" className="h-16 w-auto" />
         </Link>
 
         <nav aria-label="Main" className="hidden flex-1 lg:block">
@@ -108,55 +108,16 @@ const Header = () => {
         <div className="flex flex-shrink-0 items-center gap-3">
           {loading ? null : !user ? (
             <>
-              <Link to="/sign-up">
-                <button className="h-[42px] w-[92px] sm:w-[112px] rounded-pill border border-ink-muted text-[16px] font-semibold text-black transition-colors hover:bg-black/5">
-                  Sign Up
-                </button>
+              <Link to="/sign-up" className="btn-outline sm:min-w-[112px]">
+                Sign Up
               </Link>
-              <Link to="/sign-in">
-                <button className="h-[42px] w-[92px] sm:w-[112px] rounded-pill bg-brand-gradient text-[15px] font-semibold text-white transition-opacity hover:opacity-90">
-                  Sign In
-                </button>
+              <Link to="/sign-in" className="btn sm:min-w-[112px]">
+                Sign In
               </Link>
             </>
           ) : (
             <>
-              <div className="hidden items-center space-x-2 lg:flex">
-                {/* Profile — was a button with no handler; it now goes to the
-                    profile page, which is the only thing it ever implied. */}
-                <Link
-                  to="/profile"
-                  aria-label="Your profile"
-                  title="Your profile"
-                  className={`flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-b from-brand-from/20 to-brand-to/25 transition-opacity hover:opacity-90 ${
-                    location.pathname === "/profile" ? "ring-2 ring-brand" : ""
-                  }`}
-                >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-ink-muted">
-                    {/* User icon */}
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="h-4 w-4 text-white"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  </span>
-                </Link>
-
-                {/* Logout Button */}
-                <button
-                  onClick={handleLogout}
-                  className="h-[42px] rounded-pill border border-brand px-5 text-[15px] font-semibold text-brand transition-colors hover:bg-brand/5"
-                >
-                  Logout
-                </button>
-              </div>
+              <ProfileMenu key={location.key} onLogout={handleLogout} />
 
               <button
                 ref={menuButton}
@@ -214,6 +175,78 @@ const Header = () => {
         </div>
       )}
     </header>
+  );
+};
+
+// Wide screens; below `lg` the same two entries are in the menu.
+const ProfileMenu = ({ onLogout }) => {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const button = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (e) => {
+      if (!box.current?.contains(e.target)) setOpen(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div
+      ref={box}
+      className="relative hidden lg:block"
+      onBlur={(e) => {
+        // Tabbing past the last entry closes it.
+        if (e.relatedTarget && !box.current.contains(e.relatedTarget))
+          setOpen(false);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls="profile-menu"
+        aria-label="Your account"
+        className="flex h-11 items-center gap-1 rounded-full bg-brand/10 px-3 text-ink transition-colors hover:bg-brand/20"
+      >
+        <User size={20} />
+        <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div
+          id="profile-menu"
+          className="absolute right-0 top-full mt-2 w-48 rounded-[12px] border border-line bg-white p-1.5 shadow-lg"
+        >
+          <Link
+            to="/profile"
+            className="flex min-h-[42px] items-center gap-3 rounded-[8px] px-3 text-[14px] text-ink hover:bg-black/5"
+          >
+            <User size={16} />
+            Your profile
+          </Link>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex min-h-[42px] w-full items-center gap-3 rounded-[8px] px-3 text-[14px] text-ink hover:bg-black/5"
+          >
+            <LogOut size={16} />
+            Logout
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
 
