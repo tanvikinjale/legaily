@@ -2,9 +2,9 @@
 stored, what the page renders and what Gemini gets as history are one shape."""
 from typing import List
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.genai.schemas import ChatTurn
+from app.genai.schemas import MAX_FACT_CHARS, ChatTurn, Fact
 
 
 class ChatSummary(BaseModel):
@@ -19,6 +19,11 @@ class SavedMessage(ChatTurn):
 
 class SavedChat(ChatSummary):
     messages: List[SavedMessage]
+    facts: List[Fact]
+
+
+class FactText(BaseModel):
+    text: str = Field(max_length=MAX_FACT_CHARS)
 
 
 class MessageResponse(BaseModel):

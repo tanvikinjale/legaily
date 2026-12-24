@@ -27,13 +27,15 @@ the other end.
 """
 import json
 import logging
+import re
 from typing import List
 
 from google.genai import types
 
 from app.core.text import strip_markdown
+from app.genai import case_file
 from app.genai.rag import generate_content
-from app.genai.schemas import ChatReply, ChatTurn
+from app.genai.schemas import ChatModelReply, ChatReply, ChatTurn, Fact
 
 logger = logging.getLogger(__name__)
 
@@ -81,17 +83,32 @@ Never, whoever is asking:
 - Promise an outcome, or state what a court will decide.
 - Use Markdown. Write plain sentences with no #, *, _ or backticks.
 
+Which criminal code applies depends on the date of the offence:
+- Before 1 July 2024: the Indian Penal Code (IPC). On or after it: the Bharatiya Nyaya Sanhita (BNS).
+- When the date is known, name provisions of that code only, in every field. When it is not known and it matters, say that it decides the code, and ask for it in follow_up_question.
+
+The case file holds what the person has told you in this conversation. It can come before their newest message, each entry with its id in square brackets.
+- Rely on it. Where it differs from older messages, the case file is right: the person can correct it themselves.
+- Do not ask for anything already in it, and do not mention its ids.
+
 Field meanings:
+- fact_updates: changes to the case file from the newest message ONLY. Usually few, often none.
+  - Record what matters legally: dates, places (state or city), people and their part in it, events, documents and notices, amounts, the stage of any case. One fact per entry, short, in the person's own language.
+  - Refer to people by their part (landlord, employer, Client A), not by name, unless that is the only way to tell them apart.
+  - quote: the exact words of the newest message that state it, copied character for character. Never record something you said, assumed or worked out.
+  - To add, leave fact_id empty. To correct an entry, give its fact_id and the new text. To remove one the person says is wrong, give its fact_id and an empty text.
+  - Record nothing from general questions, from questions that are not about law, or when someone may hurt themselves.
 - lawyer_response: the main reply, a few short paragraphs, addressed to the person.
 - potential_charges: offences or legal provisions that MIGHT be relevant. Leave this empty if the question is not about an offence. Make clear by your wording that these are possibilities, not a determination.
 - rights: the rights the person has in this situation.
 - next_steps: concrete, ordered actions they can take.
+- follow_up_question: ONE short question, only if a missing fact would change the answer, such as when it happened or which state they are in. Otherwise empty. Still give the most useful answer you can without it.
 
-If the question is not about law at all, say so briefly in lawyer_response and leave the three lists empty.
+If the question is not about law at all, say so briefly in lawyer_response and leave every other field empty.
 
 If someone describes being in immediate danger, tell them to contact the police on 112 first, before anything else.
 
-If someone says or hints that they want to die or may hurt themselves, that comes before any legal question, whoever they are. In lawyer_response only, and briefly: respond with warmth to what they said, ask them to call Tele-MANAS now on 14416 (free, 24 hours, many Indian languages) or 112 if they are in immediate danger, and encourage them to be with someone they trust. Say you can help with the legal problem afterwards. Leave the three lists empty."""
+If someone says or hints that they want to die or may hurt themselves, that comes before any legal question, whoever they are. In lawyer_response only, and briefly: respond with warmth to what they said, ask them to call Tele-MANAS now on 14416 (free, 24 hours, many Indian languages) or 112 if they are in immediate danger, and encourage them to be with someone they trust. Say you can help with the legal problem afterwards. Leave every other field empty."""
 
 
 def _turn_text(turn: ChatTurn) -> str:
@@ -107,6 +124,8 @@ def _turn_text(turn: ChatTurn) -> str:
     if turn.next_steps:
         steps = "\n".join(f"{n}. {step}" for n, step in enumerate(turn.next_steps, 1))
         parts.append("Next steps:\n" + steps)
+    if turn.follow_up_question:
+        parts.append(turn.follow_up_question)
     return "\n\n".join(parts)
 
 
@@ -130,7 +149,7 @@ def fit_history(history: List[ChatTurn]) -> List[ChatTurn]:
     return history[start:]
 
 
-def _to_contents(history: List[ChatTurn], user_message: str) -> list:
+def _to_contents(history: List[ChatTurn], user_message: str, facts: List[Fact]) -> list:
     """Build the SDK's multi-turn form.
 
     The frontend labels its own side "user" and the assistant "bot"; Gemini
@@ -141,18 +160,28 @@ def _to_contents(history: List[ChatTurn], user_message: str) -> list:
     for turn in history:
         role = "user" if turn.role == "user" else "model"
         contents.append(types.Content(role=role, parts=[types.Part(text=_turn_text(turn))]))
-    contents.append(types.Content(role="user", parts=[types.Part(text=user_message)]))
+    parts = [types.Part(text=user_message)]
+    if facts:
+        # In the user's turn, not the system instruction: it is their text,
+        # and must not carry the weight of our rules.
+        parts.insert(0, types.Part(text=case_file.as_prompt(facts)))
+    contents.append(types.Content(role="user", parts=parts))
     return contents
 
 
-def _clean(reply: ChatReply) -> ChatReply:
+def _clean(reply: ChatModelReply) -> ChatReply:
     """Strip any Markdown that slipped through the prompt rule — the UI
     renders these as plain text and bullet <li>s."""
     return ChatReply(
         lawyer_response=strip_markdown(reply.lawyer_response),
         potential_charges=[strip_markdown(x) for x in reply.potential_charges if x.strip()],
         rights=[strip_markdown(x) for x in reply.rights if x.strip()],
-        next_steps=[strip_markdown(x) for x in reply.next_steps if x.strip()],
+        # The page numbers the steps, and the model copies the numbers it
+        # sees in the history (_turn_text), which showed as "1. 1. Gather".
+        next_steps=[
+            re.sub(r"^\d{1,2}[.)]\s+", "", strip_markdown(x)) for x in reply.next_steps if x.strip()
+        ],
+        follow_up_question=strip_markdown(reply.follow_up_question),
     )
 
 
@@ -161,19 +190,24 @@ def system_instruction(role: str = "") -> str:
 
 
 async def answer(
-    user_message: str, history: List[ChatTurn] | None = None, role: str = ""
-) -> ChatReply:
+    user_message: str,
+    history: List[ChatTurn] | None = None,
+    role: str = "",
+    facts: List[Fact] | None = None,
+    message_id: str = "",
+) -> tuple[ChatReply, List[Fact]]:
     """One chatbot turn, in the style for `role` (the user's profile role).
-    `history` should have been through fit_history().
+    `history` should have been through fit_history(). Also returns the case
+    file as it stands after this message.
     Raises on an unusable model response."""
     raw = await generate_content(
-        _to_contents(history or [], user_message),
+        _to_contents(history or [], user_message, facts or []),
         system_instruction=system_instruction(role),
-        response_schema=ChatReply,
+        response_schema=ChatModelReply,
     )
 
     try:
-        reply = ChatReply.model_validate(json.loads(raw))
+        reply = ChatModelReply.model_validate(json.loads(raw))
     except (ValueError, TypeError) as exc:
         # JSON mode makes this unlikely, not impossible — a truncated
         # response still parses as invalid JSON.
@@ -181,4 +215,6 @@ async def answer(
         logger.error("Chatbot returned unusable JSON (%d characters)", len(raw or ""))
         raise ValueError("The assistant returned a malformed response.") from exc
 
-    return _clean(reply)
+    return _clean(reply), case_file.apply_updates(
+        facts or [], reply.fact_updates, user_message, message_id
+    )

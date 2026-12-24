@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Loader2, PanelLeft } from "lucide-react";
+import { ClipboardList, Loader2, PanelLeft } from "lucide-react";
 import { api } from "../api/client";
 import { describeError } from "../api/errors";
+import CaseFile from "./CaseFile";
 import ChatSidebar from "./ChatSidebar";
 
 // Shown on the empty transcript. Most people arriving here have a situation,
@@ -42,8 +43,10 @@ const QueryPage = () => {
 
   const [query, setQuery] = useState("");
   // Turns in the shape /chatbot and /api/chats use:
-  // {role, content, potential_charges, rights, next_steps}.
+  // {id, role, content, potential_charges, rights, next_steps, follow_up_question}.
   const [messages, setMessages] = useState([]);
+  // What the user has told the bot: {id, kind, text, message_id, order}.
+  const [facts, setFacts] = useState([]);
   const [save, setSave] = useState(true);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -52,6 +55,7 @@ const QueryPage = () => {
   const [chats, setChats] = useState([]);
   const [chatsError, setChatsError] = useState("");
   const [showChats, setShowChats] = useState(false);
+  const [showFacts, setShowFacts] = useState(false);
 
   // The chat currently on screen, and a counter that changes with it, so an
   // answer that arrives after the user moved on isn't added to another chat.
@@ -82,6 +86,8 @@ const QueryPage = () => {
     failed.current = null;
     const current = ++view.current;
     setMessages([]);
+    setFacts([]);
+    setShowFacts(false);
     setQuery("");
     setSave(true);
     setLoading(false);
@@ -91,7 +97,10 @@ const QueryPage = () => {
     if (!id) return;
     try {
       const { data } = await api.get(`/api/chats/${encodeURIComponent(id)}`);
-      if (current === view.current) setMessages(data.messages);
+      if (current === view.current) {
+        setMessages(data.messages);
+        setFacts(data.facts);
+      }
     } catch (err) {
       if (current === view.current) {
         setError(
@@ -142,7 +151,7 @@ const QueryPage = () => {
     setError("");
     setNotice("");
     setQuery("");
-    setMessages([...before, { role: "user", content: text }]);
+    setMessages([...before, { id: messageId, role: "user", content: text }]);
 
     try {
       const { data } = await api.post("/chatbot", {
@@ -153,7 +162,7 @@ const QueryPage = () => {
         // exists only here.
         ...(save
           ? { conversation_id: shown.current }
-          : { history: before.slice(-MAX_HISTORY) }),
+          : { history: before.slice(-MAX_HISTORY), facts }),
       });
       if (save) loadChats();
       if (current !== view.current) return;
@@ -167,8 +176,10 @@ const QueryPage = () => {
           potential_charges: data.potential_charges,
           rights: data.rights,
           next_steps: data.next_steps,
+          follow_up_question: data.follow_up_question,
         },
       ]);
+      setFacts(data.facts);
       if (save && !data.saved) {
         setNotice(
           "This answer could not be saved, so the bot won't remember it in your next message."
@@ -201,6 +212,31 @@ const QueryPage = () => {
     } catch {
       setChatsError("Could not delete that. Please try again.");
     }
+  };
+
+  const factPath = (id) =>
+    `/api/chats/${encodeURIComponent(shown.current)}/facts/${encodeURIComponent(id)}`;
+
+  // Both reject on failure, so the panel can say so. Nothing is stored for an
+  // unsaved chat, or one whose first answer could not be saved.
+  const editFact = async (id, text) => {
+    const current = view.current;
+    if (shown.current) await api.patch(factPath(id), { text });
+    if (current !== view.current) return;
+    setFacts((prev) => prev.map((f) => (f.id === id ? { ...f, text } : f)));
+  };
+
+  const deleteFact = async (id) => {
+    const current = view.current;
+    if (shown.current) await api.delete(factPath(id));
+    if (current !== view.current) return;
+    setFacts((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const goToMessage = (id) => {
+    setShowFacts(false);
+    const target = document.getElementById(`message-${id}`);
+    if (target) transcript.current.scrollTop = target.offsetTop - 16;
   };
 
   const sidebar = (
@@ -263,6 +299,15 @@ const QueryPage = () => {
           <h1 className="text-center text-[30px] font-bold text-black">
             Leg<span className="text-brand">ai</span>ly bot
           </h1>
+          {messages.length > 0 && (
+            <button
+              onClick={() => setShowFacts(true)}
+              aria-label={`Show your case file, ${facts.length} entries`}
+              className="absolute right-4 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-[10px] border border-line bg-white p-2 text-[13px] text-ink xl:hidden"
+            >
+              <ClipboardList size={18} /> {facts.length}
+            </button>
+          )}
         </div>
 
         {/* relative: the scroll effect measures messages from this box. */}
@@ -307,6 +352,7 @@ const QueryPage = () => {
             {messages.map((message, index) => (
               <div
                 key={index}
+                id={message.id && `message-${message.id}`}
                 ref={index === messages.length - 1 ? lastMessage : null}
                 className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
               >
@@ -328,6 +374,11 @@ const QueryPage = () => {
                   {/* Not "Your rights": for an advocate they are the client's. */}
                   <ReplyList title="Rights" items={message.rights} />
                   <ReplyList title="Next steps" items={message.next_steps} ordered />
+                  {message.follow_up_question && (
+                    <p className="rounded-[10px] bg-brand/5 px-3 py-2 font-semibold">
+                      {message.follow_up_question}
+                    </p>
+                  )}
                 </div>
               </div>
             ))}
@@ -399,6 +450,32 @@ const QueryPage = () => {
           </p>
         </div>
       </div>
+
+      {/* Beside the chat on very wide screens, over it on the rest. */}
+      {messages.length > 0 && (
+        <aside
+          className={`w-72 shrink-0 border-l border-line bg-surface xl:relative xl:block ${
+            showFacts
+              ? "absolute inset-y-0 right-0 z-20 shadow-brand-card xl:shadow-none"
+              : "hidden"
+          }`}
+        >
+          <CaseFile
+            facts={facts}
+            busy={loading}
+            onEdit={editFact}
+            onDelete={deleteFact}
+            onShowSource={goToMessage}
+          />
+        </aside>
+      )}
+      {showFacts && (
+        <button
+          aria-label="Close your case file"
+          onClick={() => setShowFacts(false)}
+          className="absolute inset-0 z-10 bg-black/20 xl:hidden"
+        />
+      )}
     </div>
   );
 };

@@ -22,7 +22,7 @@ from google.cloud import firestore
 
 from app.core.errors import ApiError
 from app.core.firebase import get_firestore_client
-from app.genai.schemas import ChatReply
+from app.genai.schemas import ChatReply, Fact
 
 logger = logging.getLogger(__name__)
 
@@ -54,14 +54,9 @@ def _title(message: str) -> str:
     return text if len(text) <= MAX_TITLE else text[: MAX_TITLE - 1].rstrip() + "…"
 
 
-def find_messages(user_id: str, chat_id: str) -> Optional[List[dict]]:
-    """The conversation's messages, oldest first. None if there is no such
-    conversation, it has expired, or it is someone else's."""
-    chat = _find(user_id, chat_id)
-    return chat["messages"] if chat else None
-
-
-def _find(user_id: str, chat_id: str) -> Optional[dict]:
+def find_chat(user_id: str, chat_id: str) -> Optional[dict]:
+    """The stored conversation: `messages`, oldest first, and `facts`. None if
+    there is no such conversation, it has expired, or it is someone else's."""
     try:
         snapshot = _collection(user_id).document(chat_id).get()
     except Exception as exc:
@@ -70,14 +65,18 @@ def _find(user_id: str, chat_id: str) -> Optional[dict]:
     if not snapshot.exists:
         return None
     chat = snapshot.to_dict()
-    return None if _expired(chat) else chat
+    if _expired(chat):
+        return None
+    # Stored as a map by id, so facts can be written one at a time.
+    facts = [Fact.model_validate(fact) for fact in chat.get("facts", {}).values()]
+    return {**chat, "facts": sorted(facts, key=lambda fact: fact.order)}
 
 
 def get_chat(user_id: str, chat_id: str) -> dict:
-    chat = _find(user_id, chat_id)
+    chat = find_chat(user_id, chat_id)
     if chat is None:
         raise ApiError(404, "This chat no longer exists.")
-    return {**_summary(chat_id, chat), "messages": chat["messages"]}
+    return {**_summary(chat_id, chat), "messages": chat["messages"], "facts": chat["facts"]}
 
 
 def is_full(messages: List[dict]) -> bool:
@@ -88,20 +87,23 @@ def stored_reply(messages: List[dict], message_id: str) -> Optional[ChatReply]:
     """The answer already given to this message, if it was sent before."""
     for message, following in zip(messages, messages[1:]):
         if message["id"] == message_id and message["role"] == "user":
-            return ChatReply(
-                lawyer_response=following["content"],
-                potential_charges=following["potential_charges"],
-                rights=following["rights"],
-                next_steps=following["next_steps"],
-            )
+            return ChatReply.model_validate({**following, "lawyer_response": following["content"]})
     return None
 
 
 def save_exchange(
-    user_id: str, chat_id: str, message_id: str, text: str, reply: ChatReply, *, is_new: bool
+    user_id: str,
+    chat_id: str,
+    message_id: str,
+    text: str,
+    reply: ChatReply,
+    *,
+    is_new: bool,
+    facts_before: List[Fact],
+    facts: List[Fact],
 ) -> bool:
-    """Store a question and its answer together, so a chat never holds a
-    question without one. Returns False instead of raising: the user should
+    """Store a question, its answer and what changed in the case file in one
+    write, so a chat never holds one without the others. Returns False instead of raising: the user should
     still get an answer that has already been paid for."""
     now = _now()
     exchange = [
@@ -110,21 +112,28 @@ def save_exchange(
             "id": f"{message_id}-reply",
             "role": "bot",
             "content": reply.lawyer_response,
-            "potential_charges": reply.potential_charges,
-            "rights": reply.rights,
-            "next_steps": reply.next_steps,
+            **reply.model_dump(exclude={"lawyer_response"}),
         },
     ]
     times = {"updated_at": now, "expires_at": now + RETENTION}
     try:
         document = _collection(user_id).document(chat_id)
         if is_new:
-            document.create({"title": _title(text), "messages": exchange, **times})
+            stored = {fact.id: fact.model_dump() for fact in facts}
+            document.create(
+                {"title": _title(text), "messages": exchange, "facts": stored, **times}
+            )
         else:
             # ArrayUnion appends on the server, so two tabs can't overwrite
             # each other. update() fails on a missing document, so a chat
             # deleted while its answer was being written stays deleted.
-            document.update({"messages": firestore.ArrayUnion(exchange), **times})
+            document.update(
+                {
+                    "messages": firestore.ArrayUnion(exchange),
+                    **_fact_changes(facts_before, facts),
+                    **times,
+                }
+            )
     except AlreadyExists:
         return True  # The same first message, sent twice at once.
     except NotFound:
@@ -134,6 +143,33 @@ def save_exchange(
         logger.error("Saving a chat failed for %s: %s", user_id, type(exc).__name__)
         return False
     return True
+
+
+def _fact_changes(before: List[Fact], after: List[Fact]) -> dict:
+    """Only what changed, as field paths, so facts another tab wrote stay."""
+    old, new = ({fact.id: fact for fact in facts} for facts in (before, after))
+    changed = {f"facts.{i}": f.model_dump() for i, f in new.items() if f != old.get(i)}
+    removed = {f"facts.{i}": firestore.DELETE_FIELD for i in old if i not in new}
+    return {**changed, **removed}
+
+
+def set_fact(user_id: str, chat_id: str, fact_id: str, text: Optional[str]) -> None:
+    """The user's own correction to the case file. None deletes the fact."""
+    chat = find_chat(user_id, chat_id)
+    fact = next((f for f in chat["facts"] if f.id == fact_id), None) if chat else None
+    if fact is None:
+        raise ApiError(404, "That detail is no longer in this chat.")
+    after = [] if text is None else [fact.model_copy(update={"text": text})]
+    changes = _fact_changes([fact], after)
+    if not changes:
+        return
+    try:
+        _collection(user_id).document(chat_id).update(changes)
+    except NotFound as exc:
+        raise ApiError(404, "This chat no longer exists.") from exc
+    except Exception as exc:
+        logger.error("Editing a case file failed for %s: %s", user_id, type(exc).__name__)
+        raise ApiError(500, "Error saving that change") from exc
 
 
 def list_chats(user_id: str) -> List[dict]:

@@ -13,12 +13,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import AlreadyExists, NotFound
+from google.cloud import firestore
 from google.genai import errors as genai_errors
 
 from app.chats import service
 from app.core import guards
-from app.genai import chatbot
-from app.genai.schemas import ChatTurn
+from app.genai import case_file, chatbot
+from app.genai.schemas import MAX_FACTS, ChatTurn, FactUpdate
 from app.main import app
 from app.profile import service as profile_service
 
@@ -59,8 +60,17 @@ class FakeDocument:
     def update(self, data):
         if not self.exists:
             raise NotFound("missing")
-        messages = self.store[self.path]["messages"] + data["messages"].values
-        self.store[self.path].update({**data, "messages": messages})
+        stored = self.store[self.path]
+        for key, value in data.items():
+            field, _, fact_id = key.partition(".")
+            if key == "messages":
+                stored["messages"] = stored["messages"] + value.values
+            elif not fact_id:
+                stored[key] = value
+            elif value is firestore.DELETE_FIELD:
+                stored[field].pop(fact_id, None)
+            else:
+                stored.setdefault(field, {})[fact_id] = value
 
     def delete(self):
         self.store.pop(self.path, None)
@@ -273,3 +283,132 @@ def test_unusable_model_output_is_not_logged(gemini, caplog):
     with caplog.at_level(logging.DEBUG):
         assert send(save=False).status_code == 502
     assert "Ramesh" not in caplog.text
+
+
+# --- The case file -----------------------------------------------------------
+
+
+def reply_with(gemini, *updates, **extra):
+    gemini.return_value = json.dumps({**REPLY, "fact_updates": list(updates), **extra})
+
+
+def update(text, quote, kind="date", fact_id=""):
+    return {"text": text, "quote": quote, "kind": kind, "fact_id": fact_id}
+
+
+def last_parts(gemini):
+    return [p.text for p in gemini.await_args.args[0][-1].parts]
+
+
+def start_with_a_fact(gemini):
+    reply_with(gemini, update("Cheated in August 2025", "cheated in August 2025"))
+    (fact,) = send("I was cheated in August 2025").json()["facts"]
+    return fact
+
+
+def test_a_stated_fact_is_stored_and_given_to_the_model_next_time(store, gemini):
+    fact = start_with_a_fact(gemini)
+    assert fact["text"] == "Cheated in August 2025" and fact["message_id"] == FIRST
+    assert client.get(f"/api/chats/{FIRST}").json()["facts"] == [fact]
+
+    reply_with(gemini)
+    body = send("Which section?", SECOND, conversation_id=FIRST).json()
+    case_file, message = last_parts(gemini)
+    assert f"[{fact['id']}] date: Cheated in August 2025" in case_file
+    assert message == "Which section?" and body["facts"] == [fact]
+
+
+def test_a_fact_the_user_did_not_state_is_dropped(store, gemini):
+    reply_with(
+        gemini,
+        update("Lives in Delhi", "I live in Delhi", "place"),
+        update("Arrested without grounds", REPLY["lawyer_response"], "event"),
+        update("No quote", ""),
+    )
+    body = send("My brother was detained").json()
+    assert body["facts"] == [] and body["lawyer_response"] == REPLY["lawyer_response"]
+
+
+def test_a_correction_replaces_the_fact_and_a_retraction_removes_it(store, gemini):
+    fact = start_with_a_fact(gemini)
+    reply_with(gemini, update("Cheated in August 2023", "it was August 2023", fact_id=fact["id"]))
+    (corrected,) = send("Sorry, it was August 2023", SECOND, conversation_id=FIRST).json()["facts"]
+    assert corrected["text"] == "Cheated in August 2023"
+    assert corrected["id"] == fact["id"] and corrected["message_id"] == SECOND
+
+    reply_with(gemini, update("", "forget the date", fact_id=fact["id"]))
+    third = "33333333-3333-4333-8333-333333333333"
+    assert send("Please forget the date", third, conversation_id=FIRST).json()["facts"] == []
+    assert store[path(FIRST)]["facts"] == {}
+
+
+def test_facts_survive_when_old_messages_no_longer_fit(store, gemini):
+    start_with_a_fact(gemini)
+    reply_with(gemini)
+    with patch.object(chatbot, "MAX_HISTORY_TOKENS", 1):
+        body = send("Which section?", SECOND, conversation_id=FIRST).json()
+    assert body["history_trimmed"] is True and len(gemini.await_args.args[0]) == 1
+    assert "Cheated in August 2025" in last_parts(gemini)[0]
+
+
+def test_a_new_chat_starts_with_an_empty_case_file(store, gemini):
+    start_with_a_fact(gemini)
+    reply_with(gemini)
+    assert send("Another client", SECOND).json()["facts"] == []
+    assert last_parts(gemini) == ["Another client"]
+
+
+def test_the_user_can_correct_and_delete_facts(store, gemini):
+    fact = start_with_a_fact(gemini)
+    url = f"/api/chats/{FIRST}/facts/{fact['id']}"
+
+    assert client.patch(url, json={"text": "  Cheated in  July 2025 "}).status_code == 200
+    assert client.get(f"/api/chats/{FIRST}").json()["facts"][0]["text"] == "Cheated in July 2025"
+    assert client.patch(url, json={"text": " "}).status_code == 400
+    assert client.patch(f"/api/chats/{FIRST}/facts/f0", json={"text": "x"}).status_code == 404
+
+    assert client.delete(url).status_code == 200
+    assert store[path(FIRST)]["facts"] == {} and len(store[path(FIRST)]["messages"]) == 2
+    assert client.delete(url).status_code == 404
+
+
+def test_an_unsaved_chat_sends_its_own_case_file(gemini):
+    reply_with(gemini, update("Lives in Pune", "I live in Pune", "place"))
+    mine = {"id": "fabc", "kind": "money", "text": "Rent is 12,000", "order": 1}
+    facts = send("I live in Pune", save=False, facts=[mine]).json()["facts"]
+    assert [f["text"] for f in facts] == ["Rent is 12,000", "Lives in Pune"]
+    assert "Rent is 12,000" in last_parts(gemini)[0]
+
+
+def test_when_saving_fails_the_case_file_stays_as_stored(store, gemini):
+    reply_with(gemini, update("Lives in Pune", "I live in Pune", "place"))
+    with patch.object(FakeDocument, "create", side_effect=RuntimeError("down")):
+        assert send("I live in Pune").json()["facts"] == []
+
+
+def test_a_chat_from_before_case_files_still_works(store, gemini):
+    send()
+    del store[path(FIRST)]["facts"]
+    for message in store[path(FIRST)]["messages"]:
+        message.pop("follow_up_question", None)
+
+    assert client.get(f"/api/chats/{FIRST}").json()["facts"] == []
+    assert send().json()["saved"] is True  # a retry, read from what was stored
+    reply_with(gemini, update("Lives in Pune", "I live in Pune", "place"))
+    assert len(send("I live in Pune", SECOND, conversation_id=FIRST).json()["facts"]) == 1
+
+
+def test_a_full_case_file_keeps_what_it_has():
+    facts = []
+    for n in range(MAX_FACTS + 1):
+        updates = [FactUpdate(text=f"Fact {n}", quote="all of this")]
+        facts = case_file.apply_updates(facts, updates, "all of this", FIRST)
+    assert [f.text for f in facts] == [f"Fact {n}" for n in range(MAX_FACTS)]
+
+
+def test_the_follow_up_question_is_returned_and_remembered(store, gemini):
+    reply_with(gemini, follow_up_question="When did this happen?")
+    assert send("I was cheated").json()["follow_up_question"] == "When did this happen?"
+    reply_with(gemini)
+    send("Last year", SECOND, conversation_id=FIRST)
+    assert "When did this happen?" in sent_to_gemini(gemini)[1]

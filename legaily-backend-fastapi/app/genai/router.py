@@ -126,17 +126,20 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
     # message finds the conversation instead of starting a second one.
     chat_id = payload.conversation_id or message_id
     is_new = False
-    history = payload.history
+    history, facts = payload.history, payload.facts
 
     if payload.save:
-        messages = await _saved_messages(user_id, chat_id)
-        if messages is None:
+        stored = await _saved_chat(user_id, chat_id)
+        if stored is None:
             if payload.conversation_id:
                 raise HTTPException(status_code=404, detail="This chat no longer exists.")
-            is_new, messages = True, []
+            is_new, stored = True, {"messages": [], "facts": []}
+        messages, facts = stored["messages"], stored["facts"]
         already = chats.stored_reply(messages, message_id)
         if already:
-            return ChatResponse(**already.model_dump(), conversation_id=chat_id, saved=True)
+            return ChatResponse(
+                **already.model_dump(), conversation_id=chat_id, saved=True, facts=facts
+            )
         if chats.is_full(messages):
             raise HTTPException(
                 status_code=400, detail="This chat has reached its limit. Please start a new one."
@@ -146,7 +149,7 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
     recent = chatbot.fit_history(history)
     try:
         role = await role_of(user_id)
-        reply = await chatbot.answer(text, recent, role)
+        reply, new_facts = await chatbot.answer(text, recent, role, facts, message_id)
     except Exception as exc:
         logger.error("Chatbot error: %s: %s", type(exc).__name__, exc)
         busy = outage_message(exc)
@@ -156,7 +159,15 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         ) from exc
 
     saved = payload.save and await run_in_threadpool(
-        chats.save_exchange, user_id, chat_id, message_id, text, reply, is_new=is_new
+        chats.save_exchange,
+        user_id,
+        chat_id,
+        message_id,
+        text,
+        reply,
+        is_new=is_new,
+        facts_before=facts,
+        facts=new_facts,
     )
     return ChatResponse(
         **reply.model_dump(),
@@ -164,12 +175,14 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         conversation_id=chat_id if payload.save and (saved or not is_new) else None,
         saved=saved,
         history_trimmed=len(recent) < len(history),
+        # If storing failed, what the next message will really be answered with.
+        facts=new_facts if saved or not payload.save else facts,
     )
 
 
-async def _saved_messages(user_id: str, chat_id: str) -> Optional[list]:
+async def _saved_chat(user_id: str, chat_id: str) -> Optional[dict]:
     try:
-        return await run_in_threadpool(chats.find_messages, user_id, chat_id)
+        return await run_in_threadpool(chats.find_chat, user_id, chat_id)
     except ApiError as exc:
         # This route answers with {"detail": ...}, not ApiError's {"error": ...}.
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

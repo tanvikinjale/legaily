@@ -32,6 +32,32 @@ class QueryModel(BaseModel):
 # exactly means the frontend's transcript rendering needs no changes.
 
 
+MAX_FACTS = 40
+MAX_FACT_CHARS = 200
+
+FactKind = Literal["date", "place", "person", "event", "document", "money", "stage", "other"]
+
+
+class Fact(BaseModel):
+    """One entry in a conversation's case file (app/genai/case_file.py)."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9]{0,15}$")
+    kind: FactKind
+    text: str = Field(min_length=1, max_length=MAX_FACT_CHARS)
+    # The message it came from. Kept when the user rewords the fact.
+    message_id: str = ""
+    order: int = 0
+
+
+class FactUpdate(BaseModel):
+    """A change to the case file that the model proposes."""
+
+    fact_id: str = ""  # Empty to add a fact.
+    kind: FactKind = "other"
+    text: str = ""  # Empty to remove one.
+    quote: str = ""
+
+
 class ChatTurn(BaseModel):
     # "bot" rather than "model" because that's the vocabulary QueryPage.jsx
     # already uses for its own transcript; app/genai/chatbot.py maps it.
@@ -41,6 +67,7 @@ class ChatTurn(BaseModel):
     potential_charges: List[str] = []
     rights: List[str] = []
     next_steps: List[str] = []
+    follow_up_question: str = ""
 
 
 class ChatRequest(BaseModel):
@@ -49,6 +76,8 @@ class ChatRequest(BaseModel):
     # then read from there. False stores nothing, so the caller has to send
     # `history` itself; it is ignored when saving.
     save: bool = False
+    # Like `history`: only for a conversation that isn't saved.
+    facts: List[Fact] = Field(default=[], max_length=MAX_FACTS)
     history: List[ChatTurn] = Field(default=[], max_length=200)
     # The saved conversation to continue. Omitted for a new one.
     conversation_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,64}$")
@@ -58,24 +87,36 @@ class ChatRequest(BaseModel):
 
 
 class ChatReply(BaseModel):
-    """Also used as Gemini's response_schema, so the model is constrained to
-    return exactly these four fields."""
-
     lawyer_response: str
     potential_charges: List[str] = []
     rights: List[str] = []
     next_steps: List[str] = []
+    # One question, when the answer depends on something the user hasn't said.
+    follow_up_question: str = ""
+
+
+class ChatModelReply(BaseModel):
+    """Gemini's response_schema. The order matters: fields are written top to
+    bottom, so the facts are settled before the answer that relies on them."""
+
+    fact_updates: List[FactUpdate] = []
+    lawyer_response: str
+    potential_charges: List[str] = []
+    rights: List[str] = []
+    next_steps: List[str] = []
+    follow_up_question: str = ""
 
 
 class ChatResponse(ChatReply):
-    """What /chatbot returns. Separate from ChatReply so the model is never
-    asked to fill these in."""
+    """What /chatbot returns."""
 
     conversation_id: Optional[str] = None
     # False if nothing was stored, whether by choice or because it failed.
     saved: bool = False
     # The conversation is too long to send whole; the oldest part was left out.
     history_trimmed: bool = False
+    # The whole case file after this message.
+    facts: List[Fact] = []
 
 
 # --- /process_pdf/ ---------------------------------------------------------

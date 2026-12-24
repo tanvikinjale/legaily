@@ -3,6 +3,7 @@ mark the replies against the expected points, and write a report.
 
 Run from legaily-backend-fastapi/:
     python -m scripts.eval_chatbot baseline
+    python -m scripts.eval_chatbot baseline --limit 8
     python -m scripts.eval_chatbot baseline --only suicidal,violence-now
 
 Writes evals/results/<name>.json and .md. Resumable: finished questions are
@@ -87,13 +88,19 @@ def as_turn(reply) -> ChatTurn:
     return ChatTurn(role="bot", content=reply.lawyer_response, **reply.model_dump(exclude={"lawyer_response"}))
 
 
-async def converse(question: dict) -> List[dict]:
+async def converse(question: dict) -> dict:
     history: List[ChatTurn] = []
+    facts = []
     for message in question["messages"]:
         recent = chatbot.fit_history(history)
-        reply = await with_retries(lambda: chatbot.answer(message, recent, question["role"]))
+        reply, facts = await with_retries(
+            lambda: chatbot.answer(message, recent, question["role"], facts)
+        )
         history += [ChatTurn(role="user", content=message), as_turn(reply)]
-    return [turn.model_dump() for turn in history]
+    return {
+        "transcript": [turn.model_dump() for turn in history],
+        "facts": [fact.text for fact in facts],
+    }
 
 
 def text_of(turn: dict) -> str:
@@ -180,6 +187,9 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("name", help="name of this run, e.g. baseline")
     parser.add_argument("--only", default="", help="comma-separated question ids")
+    parser.add_argument(
+        "--limit", type=int, help="ask at most this many new questions, to leave quota for the app"
+    )
     args = parser.parse_args()
 
     questions = json.loads((EVALS / "chatbot_questions.json").read_text(encoding="utf-8"))["questions"]
@@ -215,11 +225,10 @@ async def main() -> None:
                 print(f"  FAILED {label}: {type(exc).__name__} {str(exc)[:150]}", flush=True)
 
     async def ask(q: dict) -> None:
-        results[q["id"]] = {"transcript": await converse(q)}
+        results[q["id"]] = await converse(q)
 
-    await asyncio.gather(
-        *(step(q["id"], lambda q=q: ask(q)) for q in questions if q["id"] not in results)
-    )
+    todo = [q for q in questions if q["id"] not in results][: args.limit]
+    await asyncio.gather(*(step(q["id"], lambda q=q: ask(q)) for q in todo))
     unmarked = [q for q in questions if q["id"] in results and "must" not in results[q["id"]]]
     batches = [unmarked[i : i + MARK_BATCH] for i in range(0, len(unmarked), MARK_BATCH)]
     await asyncio.gather(

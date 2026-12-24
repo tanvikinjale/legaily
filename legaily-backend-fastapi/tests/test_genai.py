@@ -584,7 +584,7 @@ def test_chatbot_asks_gemini_for_structured_output():
     ) as mock_llm:
         client.post("/chatbot", json={"user_message": "hi"})
 
-    assert mock_llm.await_args.kwargs["response_schema"] is genai_schemas.ChatReply
+    assert mock_llm.await_args.kwargs["response_schema"] is genai_schemas.ChatModelReply
     assert "legal information assistant" in mock_llm.await_args.kwargs["system_instruction"]
 
 
@@ -977,3 +977,20 @@ def test_top_k_on_empty_matrix_returns_empty():
     empty = np.zeros((0, 2), dtype=np.float32)
 
     assert embeddings_mod.top_k(np.array([1.0, 0.0], dtype=np.float32), empty, 3) == []
+
+
+def test_chatbot_steps_lose_the_models_own_numbers():
+    from app.genai import chatbot
+    from app.genai.schemas import ChatModelReply
+
+    reply = ChatModelReply(
+        fact_updates=[],
+        lawyer_response="x",
+        potential_charges=[],
+        rights=[],
+        next_steps=["1. Gather receipts", "2) Send a notice", "30 days is the limit"],
+        follow_up_question="",
+    )
+    assert chatbot._clean(reply).next_steps == [
+        "Gather receipts", "Send a notice", "30 days is the limit",
+    ]

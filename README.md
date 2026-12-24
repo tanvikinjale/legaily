@@ -21,7 +21,7 @@ and advocates who want the drafting and diary work to take less time.
 | **Doc.AI** | Upload a PDF (scanned ones included) and get it summarised, simplified, or translated, in English or any of 13 Indian languages. Ask free-form questions about it. The model reads the whole document, not a retrieved excerpt, quotes the passages an answer rests on, and checks each quote against the PDF. Answers are written for the role on your profile (an advocate gets legal terms, others plain language). |
 | **Case Search** | Search real judgments from the Supreme Court, High Courts and tribunals via the Indian Kanoon API, filtered by court and date. Describe a problem in your own words to get suggested legal search terms. |
 | **Judgment reader** | Read the full text beside an AI explanation written for your role, in English or any of the 13 languages, with quotes checked against the judgment. Star judgments to keep them, with private notes. |
-| **Legaily bot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). Follow-ups work, and chats are saved to your account for 90 days unless you choose not to. |
+| **Legaily bot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). It notes the key facts you mention, which you can see and correct. Follow-ups work, and chats are saved to your account for 90 days unless you choose not to. |
 
 **For advocates**
 
@@ -105,7 +105,7 @@ there too.
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 284 tests
+cd legaily-backend-fastapi && pytest tests/      # 296 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 
