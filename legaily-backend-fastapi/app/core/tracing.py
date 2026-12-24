@@ -66,6 +66,11 @@ def _client() -> Client:
     )
 
 
+def _address():
+    """The agent and environment that traces, and their scores, belong to."""
+    return agent_address(settings.langsmith_agent_id, settings.langsmith_agent_environment)
+
+
 @contextmanager
 def test_question(**metadata: str) -> Iterator[TestQuestion]:
     """Send full text for the calls inside. Made-up material only."""
@@ -131,7 +136,7 @@ def _send(feature, model, contents, system_instruction, response, start, error) 
         run_type="llm",
         inputs=inputs,
         start_time=start,
-        address=agent_address(settings.langsmith_agent_id, settings.langsmith_agent_environment),
+        address=_address(),
         extra={"metadata": metadata},
         ls_client=_client(),
     )
@@ -180,6 +185,9 @@ def score(run_id: Optional[str], passed: bool, comment: str) -> None:
             score=passed,
             comment=comment,
             trace_id=run_id,
+            # Required: LangSmith is dropping scores that don't say where
+            # their trace is.
+            address=_address(),
             # On by default, and keeping a trace longer costs more.
             extend_trace_retention=False,
         )

@@ -71,6 +71,15 @@ def test_traces_go_to_the_agent(sent, monkeypatch):
     assert not run.get("session_name")
 
 
+def test_scores_name_the_agent_their_trace_went_to(sent, monkeypatch):
+    monkeypatch.setattr(settings, "langsmith_agent_id", "legaily")
+    monkeypatch.setattr(settings, "langsmith_agent_environment", "local")
+    tracing.score("run-1", True, "")
+    call = tracing._client().create_feedback.call_args
+    assert call.args == ("run-1",) and call.kwargs["score"] is True
+    assert call.kwargs["address"] == {"kind": "AGENT", "id": "legaily", "environment": "LOCAL"}
+
+
 def test_only_saved_chats_are_grouped(sent):
     with tracing.thread("chat-1"):
         _ask()
