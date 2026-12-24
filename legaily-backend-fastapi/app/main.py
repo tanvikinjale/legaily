@@ -21,6 +21,7 @@ from app.cases.router import router as cases_router
 from app.chats.router import router as chats_router
 from app.core import tracing
 from app.core.errors import ApiError
+from app.diary.router import router as diary_router
 from app.documents.router import router as documents_router
 from app.drafts.router import router as drafts_router
 from app.core.config import settings
@@ -97,5 +98,6 @@ app.include_router(documents_router, prefix="/api/pdf", tags=["documents"], depe
 app.include_router(drafts_router, prefix="/api/drafts", tags=["drafts"], dependencies=_signed_in)
 app.include_router(cases_router, prefix="/api/cases", tags=["cases"], dependencies=_signed_in)
 app.include_router(chats_router, prefix="/api/chats", tags=["chats"], dependencies=_signed_in)
+app.include_router(diary_router, prefix="/api/diary", tags=["diary"], dependencies=_signed_in)
 app.include_router(profile_router, prefix="/api/profile", tags=["profile"], dependencies=_signed_in)
 app.include_router(genai_router, tags=["genai"], dependencies=_signed_in)

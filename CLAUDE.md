@@ -123,24 +123,25 @@ There is no root-level package.json, workspace config, or CI — each service is
   - PDF fonts (`app/drafts/pdf_fonts.py`): Times, plus bundled Noto fonts for ₹ and nine Indian scripts. Indian scripts need **`uharfbuzz`**; without it reportlab prints broken letters and says nothing, so the module imports it on purpose. reportlab shapes a word with its first letter's font, so `_shape_word` replaces that function: check a rendered Hindi PDF by eye after upgrading reportlab, since extracted text looks fine either way.
   - Characters no font has (Urdu, emoji) get a 422 that suggests Word, instead of black boxes.
 
-- **Advocate diary** — `AdvDiary.jsx` (`react-big-calendar` + `moment`), with **Google Calendar integration** (`src/api/googleCalendar.js`). Entries persist to `localStorage` under `legaily.diaryEntries`; they previously lived in `useState` alone and vanished on refresh.
-
-  **Google auth uses Google Identity Services, NOT the installed `gapi-script`.** That package wraps `gapi.auth2`, which Google shut down on 31 March 2023 — it was never imported anywhere in `src/`. GIS supplies the token and plain `fetch` talks to the Calendar REST API, so no new dependency was needed. `gapi-script` is still in `package.json` and is now definitively dead weight; safe to remove.
-  - Scope is `calendar.events` (least privilege), not the broader `calendar`, which would also permit deleting whole calendars.
-  - **The access token is deliberately not persisted** — a bearer token in `localStorage` is readable by any injected script. Only a "was connected" flag is stored, which drives a silent re-auth (`prompt: ""`) on load. That silent attempt only runs if the flag is set, so a first-time visitor never gets an unexplained Google prompt.
-  - Requires `REACT_APP_GOOGLE_CLIENT_ID` (see `legaily-frontend/.env` for the Cloud console steps). **Blank is a supported state** — the panel says "not configured" and the diary works locally. Same posture as the Indian Kanoon token.
-  - Sync direction: new entries are **pushed** to the primary calendar (the returned event id is stored on the entry so a hearing is never created twice); upcoming Google events are **pulled** read-only into the calendar view and rendered in slate rather than the brand gradient, so the two sources are distinguishable. Full two-way sync (edits, deletions, conflict resolution) is deliberately not attempted.
-
-  Two bugs fixed while rewriting: the form paired `<input type="time">` with a separate AM/PM select, so picking 14:30 + "PM" parsed `"14:30 PM"` against a 12-hour format and stored the literal string **"Invalid date"**; and attachments are base64 data URLs that can exhaust the ~5MB `localStorage` quota, which now falls back to saving entries *without* attachments and says so rather than silently dropping everything.
-
-  `src/styles/calendar.css` themes `react-big-calendar` to the brand tokens — its internals can't be reached with Tailwind classes.
+- **Advocate diary** — `AdvDiary.jsx`, with `DiaryDialogs.jsx`, `src/api/diary.js` (the rules, tested), `useDiary.js` and `/api/diary` (`app/diary/`). Firestore `diary/{userId}/matters/{id}`: **one document per matter, holding all its hearings**. Matters name clients: never log their contents.
+  - After a hearing, "Record outcome" stores what happened and adds the next date as a new hearing, so the history stays. An open matter whose last hearing has passed is listed under "Needs a next date".
+  - A hearing without a time has `time: ""` and is shown as all day, never as midnight.
+  - Saves send the `revision` last seen and get a 409 if the matter changed elsewhere. `keepGoogleDetails` stops our own Google sync from counting as such a change.
+  - **PDFs stay in the browser** (IndexedDB, `diaryFiles.js`), keyed by account, because Firebase Storage isn't enabled. The form says so.
+  - The old diary was in `localStorage` (`legaily.diaryEntries`), not tied to any account, so it is only added to one when the user clicks "Add to my account". Each entry is removed from the browser only once it is saved.
+  - **Google Calendar** (`src/api/googleCalendar.js`): Google Identity Services plus the Calendar REST API. Not `gapi-script`, which wraps a service Google shut down in 2023; it is unused and safe to remove. Needs `REACT_APP_GOOGLE_CLIENT_ID`; **blank is a supported state**. Scope is `calendar.events` only.
+    - The token is never stored, only a "was connected" flag **per Legaily account**. It lasts about an hour, after which the page offers to reconnect.
+    - Hearings from today on are sent when connected. `google_sent` holds what Google was last told, so anything added or changed while disconnected is sent on reconnecting. A new event uses the hearing's own id, so it can't be created twice.
+    - Only the matter, date, time and stage are sent, never notes or outcomes. Changes made in Google are not read back.
+    - ⚠️ Tested only against stand-ins for Google (2026-12-25); remove this once it has run for real.
+  - `src/styles/calendar.css` themes `react-big-calendar`, whose internals Tailwind can't reach.
 
 ## Migration status: single backend, and no deployment
 
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (381 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (402 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
@@ -214,7 +215,7 @@ The Firebase **client SDK owns the session**. `SignIn.jsx` calls `signIn()` in `
 
 ### Backend (`legaily-backend-fastapi/app/`)
 
-**The only backend.** Package layout: `auth/`, `cases/`, `chats/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
+**The only backend.** Package layout: `auth/`, `cases/`, `chats/`, `diary/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
 
 Migrated routes preserve their origin's exact request/response shapes — status codes, JSON keys, even plain-text vs. JSON error bodies, and the old top-level `main.py`'s `{"detail": ...}` vs. the Node backend's `{"error": ...}` convention, both kept rather than unified. Routes added since (`/chatbot`, `/api/cases/*`, `/api/profile`, the drafts template endpoints) use `{"error": ...}` under `/api/*` and `{"detail": ...}` at the top level, matching that split. See `migration/plan.md` §5 and the callouts below.
 
@@ -236,6 +237,7 @@ Endpoint status:
 | GET/POST/DELETE | `/api/drafts/userTemplates` | ✅ New, tested | A user's own saved templates, Firestore `draft_templates/{userId}/templates/{id}` — a **subcollection**. Requires a Bearer token |
 | POST | `/api/drafts/userTemplates/upload` | ✅ New, tested | Import a `.docx`/`.txt` as a user template, converting Word formatting back into the editor's markup |
 | GET, GET/PUT/DELETE | `/api/drafts/mine`, `/api/drafts/mine/{draft_id}` | ✅ New, tested | The user's drafts, saved by the editor itself; the list comes without the text. PUT creates or updates: 409 if changed elsewhere, 413 over 900KB. Replaces `saveDraft`, which kept one draft that nothing could reopen |
+| GET, PUT/DELETE | `/api/diary`, `/api/diary/{matter_id}` | ✅ New, tested | Diary matters with their hearings. PUT creates or updates the whole matter; 409 if it changed elsewhere |
 | POST | `/ask` | ✅ Migrated, tested, **rewritten, now live-backed** | Live Indian Kanoon search with local fallback (see Features). Rate limited (429 + `Retry-After`); degrades to local search once the daily cap is spent. Request body gained optional `doctypes`/`fromdate`/`todate`/`pagenum`; a bare `{"query": ...}` still works. **Response shape changed** from `{"cases": [...]}` to `{"cases": [...], "found": N, "pagenum": N}` when pagination landed; which source answered is still reported per-case, not as a top-level key. Returns 503 (not a bare 500) when both sources are unavailable. Errors use `{"detail": ...}`, not `{"error": ...}` — this endpoint never used the Node convention |
 | GET | `/api/cases/{tid}` | ✅ New, tested | Full judgment text + `cites`/`cited_by` (with `num_cites`/`num_cited_by` totals). **Costs ₹0.20** per uncached call; rate limited. 503 with no token, and a distinct 503 once the daily cap is spent — there's no local fallback, since the offline dataset holds headnotes, not judgment text |
 | POST | `/api/cases/{tid}/explain` | ✅ New, tested | Explanation written directly in `translation_language` (a `rag.LANGUAGES` code) for the reader's profile role (`cases/service.AUDIENCES`). Sends the **whole** judgment up to 600,000 characters; beyond that the MIDDLE is dropped and `truncated` is true, because the decision is at the end. Returns `sources`, each quote looked up in the text with the paragraph it is in. Cached by (tid, language, role). Rate limited |

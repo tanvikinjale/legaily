@@ -12,6 +12,7 @@ from app.auth import service as auth_service
 from app.cases import service as cases_service
 from app.chats import service as chats_service
 from app.documents import service as documents_service
+from app.diary import service as diary_service
 from app.drafts import service as drafts_service
 from app.main import app
 from app.profile import service as profile_service
@@ -36,6 +37,13 @@ PROTECTED = [
     ("GET", "/api/chats", {"params": {"userId": "victim"}}),
     ("DELETE", "/api/chats", {"params": {"userId": "victim"}}),
     ("DELETE", "/api/chats/c1", {"params": {"userId": "victim"}}),
+    ("GET", "/api/diary", {"params": {"userId": "victim"}}),
+    (
+        "PUT",
+        "/api/diary/m1",
+        {"json": {"userId": "victim", "matter_no": "N", "hearings": [{"id": "aaaaa", "date": "2026-01-01"}]}},
+    ),
+    ("DELETE", "/api/diary/m1", {"params": {"userId": "victim"}}),
     ("GET", "/api/profile", {"params": {"userId": "victim"}}),
     ("PUT", "/api/profile", {"json": {"userId": "victim", "displayName": "X"}}),
 ]
@@ -73,7 +81,7 @@ def test_uses_the_token_uid_and_ignores_a_supplied_user_id(method, url, kwargs):
         chats_service, "get_firestore_client", return_value=firestore
     ), patch.object(
         drafts_service, "get_firestore_client", return_value=firestore
-    ), patch.object(profile_service, "get_firestore_client", return_value=firestore):
+    ), patch.object(diary_service, "get_firestore_client", return_value=firestore), patch.object(profile_service, "get_firestore_client", return_value=firestore):
         response = client.request(method, url, headers={"Authorization": "Bearer ok"}, **kwargs)
 
     assert response.status_code == 200

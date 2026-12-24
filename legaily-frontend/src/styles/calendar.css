@@ -108,6 +108,11 @@
   background-image: linear-gradient(90deg, #e6461f 0%, #d8880f 100%);
 }
 
+/* Hearings that are over. */
+.rbc-event.legaily-event-past {
+  opacity: 0.55;
+}
+
 .rbc-event.legaily-event-google {
   background-image: none;
   background-color: #6b7280;

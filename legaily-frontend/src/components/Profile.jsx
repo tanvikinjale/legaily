@@ -41,8 +41,9 @@ const Profile = () => {
   const [savedCases, setSavedCases] = useState(null);
   const [templates, setTemplates] = useState(null);
 
-  // These two live on the device, not the server.
-  const diaryEntries = readLocalCount("legaily.diaryEntries");
+  const [matters, setMatters] = useState(null);
+
+  // Lives on the device, not the server.
   const recentSearches = readLocalCount("legaily.recentCaseSearches");
 
   const showProfile = (data) => {
@@ -80,6 +81,11 @@ const Profile = () => {
       .get("/api/drafts/userTemplates")
       .then((r) => setTemplates(r.data?.length ?? 0))
       .catch(() => setTemplates("—"));
+
+    api
+      .get("/api/diary")
+      .then((r) => setMatters(r.data?.length ?? 0))
+      .catch(() => setMatters("—"));
   }, [userId, loadProfile]);
 
   const dirty =
@@ -163,11 +169,10 @@ const Profile = () => {
           />
           <StatCard
             icon={CalendarDays}
-            label="Diary entries"
-            value={diaryEntries}
+            label="Diary matters"
+            value={matters}
             empty="Add a hearing"
             to="/adv.diary"
-            deviceOnly
           />
           <StatCard
             icon={Search}
