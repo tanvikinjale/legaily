@@ -115,6 +115,8 @@ There is no root-level package.json, workspace config, or CI — each service is
 
   **My drafts** (`/api/drafts/mine`, Firestore `drafts/{userId}/items/{id}`): the editor saves by itself 1.5s after typing stops (`src/api/useDraftAutosave.js`). Opening a template creates nothing; the first change does. The open draft is in the URL (`?draft=<id>`). Each save sends the `revision` it last saw, and the server refuses it (409) if another tab changed or deleted the draft since; the same open editor may resend, in case an answer got lost. Switching waits for the save, and stays put if it fails. The old single draft in `drafts/{userId}` is moved into the list on first load. Never log a draft's text or name. Autosave tests: `CI=true npx react-scripts test --watchAll=false src/api`.
 
+  **Editor** (`DraftText.jsx`, Tiptap, loaded only when a draft is opened) shows real formatting with a toolbar. What is stored is still text with `**`, `__` and `==`; `src/api/draftMarkup.js` converts both ways and **must follow the same rules as the exports below**, or the page and the download differ. There is no Save button: autosave does it.
+
   **Exports** (`_parse_formatted_content` feeds both PDF and DOCX):
   - `==TITLE` and `==TITLE==` are the same. Bold and underline combine. Three or more `_` or `=` in a row are text: `______` is a blank to fill in.
   - A long run of spaces (8 in a line, 20 at its start) puts what follows at the right margin, which is how templates place signatures and "... Petitioner". Word import turns right-aligned text back into spaces.

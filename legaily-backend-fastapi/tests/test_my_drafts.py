@@ -215,6 +215,7 @@ def test_a_long_gap_goes_to_the_right_margin():
         [{"text": "... Petitioner"}],
     )
     assert split(" " * 60 + "**DEPONENT**") == ([], [{"text": "DEPONENT", "bold": True}])
+    assert split(" " * 40 + "x" * 80) == ([], [{"text": "x" * 80}])
     # An ordinary indent, and long text after a gap, stay where they are.
     assert split(" " * 8 + "Flat 3")[1] is None
     assert split("1." + " " * 10 + "x" * 80)[1] is None

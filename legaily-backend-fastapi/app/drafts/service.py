@@ -152,6 +152,7 @@ def _parse_formatted_content(content: str) -> List[dict]:
 # of spaces. That only lines up in the editor's fixed-width font, so the
 # exports put what follows the gap at the right margin instead. A gap at the
 # start of a line must be longer, so an ordinary indent stays an indent.
+# The editor shows the same: keep legaily-frontend/src/api/draftMarkup.js in step.
 _GAP = re.compile(r"(?:^ {20,}|(?<=\S) {8,})(?=\S)")
 _MAX_RIGHT_CHARS = 60
 
@@ -174,8 +175,9 @@ def _split_at_gap(paragraph: dict) -> Tuple[List[dict], Optional[List[dict]]]:
     gaps = list(_GAP.finditer(text))
     if paragraph["alignment"] == "center" or not gaps:
         return runs, None
-    gap = gaps[-1]
-    if len(text) - gap.end() > _MAX_RIGHT_CHARS:
+    gap = gaps[0] if gaps[0].start() == 0 else gaps[-1]
+    # Only for the end of a line: a right-aligned line can be any length.
+    if gap.start() and len(text) - gap.end() > _MAX_RIGHT_CHARS:
         return runs, None
     return _slice_runs(runs, 0, gap.start()), _slice_runs(runs, gap.end(), len(text))
 

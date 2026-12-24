@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   BookmarkPlus,
   Download,
   FileText,
   Loader2,
-  Save,
   Search,
   Trash2,
   Upload,
@@ -15,12 +14,8 @@ import { authFetch } from "../api/client";
 import useDraftAutosave from "../api/useDraftAutosave";
 import { useAuth } from "../auth/AuthContext";
 
-// Both exports understand these three.
-const FORMATTING_HINTS = [
-  ["**bold**", "bold"],
-  ["__underline__", "underline"],
-  ["==centred line==", "centred line"],
-];
+// Loaded when a draft is opened: the editor library is large.
+const DraftText = lazy(() => import("./DraftText"));
 
 const formatWhen = (iso) => {
   const date = new Date(iso);
@@ -42,6 +37,8 @@ const Drafts = () => {
   const [activeId, setActiveId] = useState("");
   const [activeName, setActiveName] = useState("");
   const [content, setContent] = useState("");
+  // Changes when another text is opened, so the editor starts afresh.
+  const [editorKey, setEditorKey] = useState(0);
 
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState("");
@@ -122,6 +119,7 @@ const Drafts = () => {
     setActiveId(id);
     setActiveName(name);
     setContent(text);
+    setEditorKey((key) => key + 1);
     showInUrl(draft?.id);
   };
 
@@ -252,7 +250,7 @@ const Drafts = () => {
 
   const saveDraft = async () => {
     setError("");
-    if (await autosave.flush({ force: true })) setBlocked(null);
+    if (await autosave.flush()) setBlocked(null);
   };
 
   const keepAsNewDraft = async () => {
@@ -542,15 +540,6 @@ const Drafts = () => {
                     disabled={busy === "template"}
                     className="min-w-0 flex-1 border-b border-transparent bg-transparent text-[17px] font-bold text-ink hover:border-ink-faint/40 focus:border-brand focus:outline-none"
                   />
-                  <div className="flex items-center gap-3 text-[12px] text-ink-faint">
-                    {FORMATTING_HINTS.map(([marker, label]) => (
-                      <span key={marker} title={label}>
-                        <code className="rounded bg-ink-faint/10 px-1">
-                          {marker}
-                        </code>
-                      </span>
-                    ))}
-                  </div>
                 </div>
 
                 {(autosave.status === "conflict" || autosave.status === "error" || blocked) && (
@@ -588,16 +577,23 @@ const Drafts = () => {
                   </div>
                 )}
 
-                <textarea
-                  value={content}
-                  onChange={(e) => {
-                    setContent(e.target.value);
-                    autosave.change({ content: e.target.value });
-                  }}
-                  disabled={busy === "template"}
-                  placeholder="Start typing your draft…"
-                  className="mt-4 min-h-[320px] w-full flex-1 resize-none rounded-[16px] border-2 border-ink-faint/25 bg-white p-5 font-mono text-[14px] leading-relaxed text-ink focus:border-brand focus:outline-none lg:min-h-0"
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex flex-1 items-center justify-center py-16">
+                      <Loader2 className="animate-spin text-brand" />
+                    </div>
+                  }
+                >
+                  <DraftText
+                    key={editorKey}
+                    value={content}
+                    disabled={busy === "template"}
+                    onChange={(text) => {
+                      setContent(text);
+                      autosave.change({ content: text });
+                    }}
+                  />
+                </Suspense>
 
                 <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
                   <div className="text-[12px] text-ink-muted">
@@ -618,28 +614,12 @@ const Drafts = () => {
                         Save as template
                       </button>
                     )}
-                    <button
-                      onClick={saveDraft}
-                      disabled={
-                        Boolean(busy) ||
-                        !content.trim() ||
-                        ["saving", "saved", "conflict"].includes(autosave.status)
-                      }
-                      className={`${pill} bg-gradient-to-r from-brand-from/80 to-brand-to`}
-                    >
-                      {autosave.status === "saving" ? (
-                        <Loader2 size={17} className="animate-spin" />
-                      ) : (
-                        <Save size={17} />
-                      )}
-                      Save draft
-                    </button>
                     {["pdf", "docx"].map((type) => (
                       <button
                         key={type}
                         onClick={() => downloadEditedFile(type)}
                         disabled={Boolean(busy)}
-                        className={`${pill} bg-gradient-to-r from-[#ff917b]/80 to-[#fcca82]`}
+                        className={`${pill} bg-brand-gradient`}
                       >
                         {busy === type ? (
                           <Loader2 size={17} className="animate-spin" />
