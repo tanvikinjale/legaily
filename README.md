@@ -105,7 +105,7 @@ there too.
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 283 tests
+cd legaily-backend-fastapi && pytest tests/      # 284 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 
@@ -123,7 +123,8 @@ and a **daily cap on billed calls** — past the cap, case search degrades to
 the offline dataset instead of spending. Results and judgments are cached, and
 cache hits never consume the daily allowance.
 
-Gemini calls run on the free tier, which is shared between document Q&A,
+Gemini calls run on the free tier (20 requests a day for `gemini-3.6-flash` when
+measured in December 2026), which is shared between document Q&A,
 explanations and the chatbot.
 
 ---

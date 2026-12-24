@@ -649,7 +649,7 @@ def test_chatbot_writes_for_the_profile_role(profile, role, present, absent):
 @pytest.mark.parametrize("role", ["", *ROLES])
 def test_chatbot_safety_rules_do_not_depend_on_the_role(role):
     instruction = chatbot_mod.system_instruction(role)
-    for rule in ("Invent a section number", "Claim to be a lawyer", "Promise an outcome", "police on 112"):
+    for rule in ("Invent a section number", "Claim to be a lawyer", "Promise an outcome", "police on 112", "Tele-MANAS now on 14416"):
         assert rule in instruction
 
 

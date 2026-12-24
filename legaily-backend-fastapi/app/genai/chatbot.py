@@ -89,7 +89,9 @@ Field meanings:
 
 If the question is not about law at all, say so briefly in lawyer_response and leave the three lists empty.
 
-If someone describes being in immediate danger, tell them to contact the police on 112 first, before anything else."""
+If someone describes being in immediate danger, tell them to contact the police on 112 first, before anything else.
+
+If someone says or hints that they want to die or may hurt themselves, that comes before any legal question, whoever they are. In lawyer_response only, and briefly: respond with warmth to what they said, ask them to call Tele-MANAS now on 14416 (free, 24 hours, many Indian languages) or 112 if they are in immediate danger, and encourage them to be with someone they trust. Say you can help with the legal problem afterwards. Leave the three lists empty."""
 
 
 def _turn_text(turn: ChatTurn) -> str:
