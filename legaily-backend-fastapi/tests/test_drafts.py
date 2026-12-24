@@ -124,8 +124,7 @@ def test_parse_formatted_content_handles_all_three_markers():
                 {"text": "bold", "bold": True},
                 {"text": " and "},
                 {"text": "under", "underline": True},
-                {"text": " and "},
-                {"text": "center"},
+                {"text": " and center"},
             ],
             # A centre marker anywhere on the line centres the paragraph;
             # alignment is a paragraph property, not a run one.
@@ -167,28 +166,6 @@ def test_parse_formatted_content_leaves_unmarked_lines_alone():
         {"runs": [{"text": "Plain line"}], "alignment": "left"},
         {"runs": [{"text": "Second line"}], "alignment": "left"},
     ]
-
-
-# --- POST /api/drafts/saveDraft ------------------------------------------------
-# Node's live saveDraft is a no-op stub that always returns success; this
-# activates the validation + Firestore write its controller had written but
-# commented out — see app/drafts/service.save_draft and app/drafts/router.py.
-
-def test_save_draft_success_matches_node_shape():
-    mock_doc_ref = MagicMock()
-    mock_firestore = MagicMock()
-    mock_firestore.collection.return_value.document.return_value = mock_doc_ref
-
-    with patch.object(service, "get_firestore_client", return_value=mock_firestore):
-        response = client.post(
-            "/api/drafts/saveDraft", json={"documentContent": "draft text"}
-        )
-
-    assert response.status_code == 200
-    assert response.json() == {"message": "Draft saved successfully"}
-    mock_firestore.collection.assert_called_once_with("drafts")
-    mock_firestore.collection.return_value.document.assert_called_once_with("user123")
-    mock_doc_ref.set.assert_called_once_with({"content": "draft text"})
 
 
 # --- templates: common + per-user -----------------------------------------
@@ -497,10 +474,3 @@ def test_user_templates_route_is_not_shadowed_by_get_template():
         response = client.get("/api/drafts/userTemplates")
 
     assert response.json() == []
-
-
-def test_save_draft_missing_fields_returns_400():
-    response = client.post("/api/drafts/saveDraft", json={})
-
-    assert response.status_code == 400
-    assert response.json() == {"error": "User ID and document content are required."}

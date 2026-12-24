@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   BookmarkPlus,
   Download,
@@ -11,18 +12,29 @@ import {
   X,
 } from "lucide-react";
 import { authFetch } from "../api/client";
+import useDraftAutosave from "../api/useDraftAutosave";
 import { useAuth } from "../auth/AuthContext";
 
-// convertFile's DOCX branch understands these three. `==` is OPEN ONLY —
-// see the long note in legaily-backend-fastapi/app/drafts/templates.py:
-// closing the pair deletes the text between the markers.
+// Both exports understand these three.
 const FORMATTING_HINTS = [
   ["**bold**", "bold"],
   ["__underline__", "underline"],
-  ["==centred line", "centred (don't close it)"],
+  ["==centred line==", "centred line"],
 ];
 
+const formatWhen = (iso) => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = date.toDateString() === new Date().toDateString();
+  return today
+    ? `Today, ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+    : date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+};
+
 const Drafts = () => {
+  // The open draft is in the URL, so a refresh comes back to it.
+  const [params, setParams] = useSearchParams();
+  const [drafts, setDrafts] = useState([]);
   const [common, setCommon] = useState([]);
   const [mine, setMine] = useState([]);
   const [library, setLibrary] = useState([]); // Firebase Storage, {name,file}
@@ -36,6 +48,21 @@ const Drafts = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  // What the user tried to open while the current draft couldn't be saved.
+  const [blocked, setBlocked] = useState(null);
+  // Goes up whenever something else is opened, so a slow load is ignored.
+  const view = useRef(0);
+
+  const showInUrl = useCallback(
+    (id) => setParams(id ? { draft: id } : {}, { replace: true }),
+    [setParams]
+  );
+
+  const autosave = useDraftAutosave((saved) => {
+    setDrafts((prev) => [saved, ...prev.filter((d) => d.id !== saved.id)]);
+    setActiveId(saved.id);
+    showInUrl(saved.id);
+  });
 
   const userId = useAuth().user?.uid;
 
@@ -74,48 +101,137 @@ const Drafts = () => {
     loadMine();
   }, [loadMine]);
 
-  const openTemplate = (template) => {
-    setActiveId(template.id);
-    setActiveName(template.name);
-    setContent(template.content);
-    setError("");
+  const loadDrafts = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const res = await authFetch("/api/drafts/mine");
+      if (!res.ok) throw new Error();
+      setDrafts(await res.json());
+    } catch {
+      setError("Could not load your drafts.");
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    loadDrafts();
+  }, [loadDrafts]);
+
+  /** Put something in the editor. */
+  const show = ({ activeId: id, name, content: text, draft }) => {
+    autosave.open({ ...draft, name, content: text });
+    setActiveId(id);
+    setActiveName(name);
+    setContent(text);
+    showInUrl(draft?.id);
   };
 
-  /** Storage-backed templates carry a file name and need a second fetch. */
-  const openLibraryTemplate = async (item) => {
+  /** Save the open draft, then run `next`. If it can't be saved, stay on it
+   *  and let the user decide, so switching never loses text. */
+  const leaveThen = async (next) => {
+    const current = ++view.current;
+    setError("");
+    setNotice("");
+    setBlocked(null);
+    const saved = await autosave.flush();
+    if (current !== view.current) return;
+    if (saved) next();
+    else setBlocked(() => next);
+  };
+
+  const openTemplate = (template) =>
+    leaveThen(() =>
+      show({ activeId: template.id, name: template.name, content: template.content })
+    );
+
+  /** Fetch something, then show it unless the user has moved on. */
+  const load = async (path, read) => {
+    const current = ++view.current;
     setBusy("template");
     setError("");
     try {
-      const res = await authFetch(
-        `/api/drafts/getTemplate?file=${encodeURIComponent(item.file)}`
-      );
-      if (!res.ok) throw new Error(`Server responded with ${res.status}`);
-      setActiveId(item.file);
-      setActiveName(item.name);
-      setContent(await res.text());
+      const res = await authFetch(path);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error || "Something went wrong.");
+      }
+      const item = await read(res);
+      if (current === view.current) show(item);
+      return true;
     } catch (err) {
-      setError(`Could not open that template: ${err.message}`);
+      if (current === view.current) setError(`Could not open that: ${err.message}`);
+      return false;
     } finally {
       setBusy("");
     }
   };
 
-  const startBlank = () => {
-    setActiveId("blank");
-    setActiveName("Untitled draft");
-    setContent("");
+  const loadDraft = (id) =>
+    load(`/api/drafts/mine/${encodeURIComponent(id)}`, async (res) => {
+      const draft = await res.json();
+      return { activeId: id, name: draft.name, content: draft.content, draft };
+    });
+
+  const openDraft = (id) => {
+    if (id !== activeId) leaveThen(() => loadDraft(id));
+  };
+
+  /** Storage-backed templates carry a file name and need a second fetch. */
+  const openLibraryTemplate = (item) =>
+    leaveThen(() =>
+      load(`/api/drafts/getTemplate?file=${encodeURIComponent(item.file)}`, async (res) => ({
+        activeId: item.file,
+        name: item.name,
+        content: await res.text(),
+      }))
+    );
+
+  const startBlank = () =>
+    leaveThen(() => show({ activeId: "blank", name: "Untitled draft", content: "" }));
+
+  // Reopen the draft in the URL, once.
+  useEffect(() => {
+    const id = params.get("draft");
+    if (id) {
+      loadDraft(id).then((opened) => {
+        if (!opened) showInUrl(null);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const deleteDraft = async (draft) => {
     setError("");
+    const current = ++view.current;
+    if (draft.id === activeId) {
+      // Finish any save first, or it would bring the draft back.
+      await autosave.flush();
+      if (current !== view.current) return;
+      autosave.open(null);
+      setActiveId("");
+      setContent("");
+      setBlocked(null);
+      showInUrl(null);
+    }
+    setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+    try {
+      const res = await authFetch(`/api/drafts/mine/${draft.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+    } catch {
+      await loadDrafts();
+      setError(`Could not delete “${draft.name}”.`);
+    }
   };
 
   const downloadEditedFile = async (fileType) => {
     setBusy(fileType);
     setError("");
     try {
-      const fileName = (activeName || "draft").replace(/[^\w\-. ]+/g, "").trim();
+      // Keep names in any script; drop only what file systems refuse.
+      const fileName = activeName.replace(/[\\/:*?"<>|]+/g, "").trim() || "draft";
       const res = await authFetch("/api/drafts/convertFile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, fileType, fileName }),
+        body: JSON.stringify({ content, fileType, fileName: "draft" }),
       });
       if (!res.ok) throw new Error(await res.text());
 
@@ -135,27 +251,13 @@ const Drafts = () => {
   };
 
   const saveDraft = async () => {
-    if (!userId) {
-      setError("Sign in to save a draft.");
-      return;
-    }
-    setBusy("save");
     setError("");
-    try {
-      const res = await authFetch("/api/drafts/saveDraft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentContent: content }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      // saveDraft writes to drafts/{userId} and overwrites, so there is only
-      // ever one saved draft per user — say so rather than implying a list.
-      setNotice("Draft saved. This replaces your previous saved draft.");
-    } catch (err) {
-      setError(`Could not save the draft: ${err.message}`);
-    } finally {
-      setBusy("");
-    }
+    if (await autosave.flush({ force: true })) setBlocked(null);
+  };
+
+  const keepAsNewDraft = async () => {
+    setActiveName(`${activeName} (copy)`);
+    if (await autosave.saveAsNew()) setBlocked(null);
   };
 
   const saveAsTemplate = async (name) => {
@@ -173,8 +275,6 @@ const Drafts = () => {
       }
       const saved = await res.json();
       setMine((prev) => [...prev, saved]);
-      setActiveId(saved.id);
-      setActiveName(saved.name);
       setSaveAsOpen(false);
       setNotice(`Saved “${saved.name}” to your templates.`);
     } catch (err) {
@@ -206,7 +306,7 @@ const Drafts = () => {
 
       const saved = await res.json();
       setMine((prev) => [...prev, saved]);
-      openTemplate(saved);
+      await openTemplate(saved);
       setNotice(`Imported “${saved.name}”. Check the formatting before using it.`);
     } catch (err) {
       setError(`Could not import that file: ${err.message}`);
@@ -255,6 +355,7 @@ const Drafts = () => {
     return [...groups.entries()];
   }, [common, matches]);
 
+  const filteredDrafts = drafts.filter((d) => matches(d.name));
   const filteredMine = mine.filter((t) => matches(t.name));
   const filteredLibrary = library.filter((t) => matches(t.name));
 
@@ -320,7 +421,7 @@ const Drafts = () => {
               />
               <input
                 type="text"
-                placeholder="Search templates"
+                placeholder="Search drafts and templates"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="h-[39px] w-full rounded-[20px] border-2 border-brand pl-10 pr-4 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand"
@@ -333,6 +434,21 @@ const Drafts = () => {
                   <Loader2 size={15} className="animate-spin text-brand" />
                   Loading templates…
                 </p>
+              )}
+
+              {drafts.length > 0 && (
+                <Group title="My drafts">
+                  {filteredDrafts.map((d) => (
+                    <TemplateButton
+                      key={d.id}
+                      template={{ name: d.name, description: formatWhen(d.updated_at) }}
+                      active={activeId === d.id}
+                      onOpen={() => openDraft(d.id)}
+                      onDelete={() => deleteDraft(d)}
+                      confirmDelete
+                    />
+                  ))}
+                </Group>
               )}
 
               {userId && (
@@ -417,8 +533,13 @@ const Drafts = () => {
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
                   <input
                     value={activeName}
-                    onChange={(e) => setActiveName(e.target.value)}
+                    maxLength={200}
+                    onChange={(e) => {
+                      setActiveName(e.target.value);
+                      autosave.change({ name: e.target.value });
+                    }}
                     aria-label="Draft name"
+                    disabled={busy === "template"}
                     className="min-w-0 flex-1 border-b border-transparent bg-transparent text-[17px] font-bold text-ink hover:border-ink-faint/40 focus:border-brand focus:outline-none"
                   />
                   <div className="flex items-center gap-3 text-[12px] text-ink-faint">
@@ -432,19 +553,60 @@ const Drafts = () => {
                   </div>
                 </div>
 
+                {(autosave.status === "conflict" || autosave.status === "error" || blocked) && (
+                  <div
+                    role="alert"
+                    className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] bg-red-50 px-4 py-3 text-[13px] text-red-700"
+                  >
+                    <span>
+                      {autosave.message ||
+                        "Your latest changes aren't saved. Check your connection."}
+                    </span>
+                    {autosave.status === "conflict" ? (
+                      <button onClick={keepAsNewDraft} className="font-semibold underline">
+                        Save this text as a new draft
+                      </button>
+                    ) : (
+                      <button onClick={saveDraft} className="font-semibold underline">
+                        Try again
+                      </button>
+                    )}
+                    {blocked && (
+                      <button
+                        onClick={() => {
+                          const next = blocked;
+                          setBlocked(null);
+                          autosave.open(null);
+                          setActiveId("");
+                          next();
+                        }}
+                        className="font-semibold underline"
+                      >
+                        Discard changes and continue
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <textarea
                   value={content}
-                  onChange={(e) => setContent(e.target.value)}
+                  onChange={(e) => {
+                    setContent(e.target.value);
+                    autosave.change({ content: e.target.value });
+                  }}
                   disabled={busy === "template"}
                   placeholder="Start typing your draft…"
                   className="mt-4 min-h-[320px] w-full flex-1 resize-none rounded-[16px] border-2 border-ink-faint/25 bg-white p-5 font-mono text-[14px] leading-relaxed text-ink focus:border-brand focus:outline-none lg:min-h-0"
                 />
 
                 <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
-                  <p className="text-[12px] text-ink-muted">
-                    A starting point, not legal advice — review every clause
-                    before use.
-                  </p>
+                  <div className="text-[12px] text-ink-muted">
+                    <SaveStatus status={autosave.status} />
+                    <p>
+                      A starting point, not legal advice — review every clause
+                      before use.
+                    </p>
+                  </div>
                   <div className="flex flex-wrap gap-3">
                     {userId && (
                       <button
@@ -458,10 +620,14 @@ const Drafts = () => {
                     )}
                     <button
                       onClick={saveDraft}
-                      disabled={Boolean(busy)}
+                      disabled={
+                        Boolean(busy) ||
+                        !content.trim() ||
+                        ["saving", "saved", "conflict"].includes(autosave.status)
+                      }
                       className={`${pill} bg-gradient-to-r from-brand-from/80 to-brand-to`}
                     >
-                      {busy === "save" ? (
+                      {autosave.status === "saving" ? (
                         <Loader2 size={17} className="animate-spin" />
                       ) : (
                         <Save size={17} />
@@ -514,37 +680,66 @@ const Group = ({ title, children }) => (
   </div>
 );
 
-const TemplateButton = ({ template, active, onOpen, onDelete }) => (
-  <div
-    className={`group flex items-start gap-2 rounded-[12px] px-3 py-2 transition-colors ${
-      active ? "bg-brand/10" : "hover:bg-ink-faint/5"
-    }`}
-  >
-    <button onClick={onOpen} className="min-w-0 flex-1 text-left">
-      <span
-        className={`block truncate text-[14px] ${
-          active ? "font-semibold text-brand" : "text-ink"
-        }`}
-      >
-        {template.name}
-      </span>
-      {template.description && (
-        <span className="block truncate text-[12px] text-ink-faint">
-          {template.description}
-        </span>
-      )}
-    </button>
-    {onDelete && (
-      <button
-        onClick={onDelete}
-        aria-label={`Delete ${template.name}`}
-        className="mt-0.5 shrink-0 text-ink-faint opacity-0 transition-opacity hover:text-red-500 group-hover:opacity-100"
-      >
-        <Trash2 size={14} />
-      </button>
-    )}
-  </div>
+const SAVE_STATUS = {
+  unsaved: "Unsaved changes",
+  saving: "Saving…",
+  saved: "Saved to My drafts",
+  error: "Not saved",
+  conflict: "Not saved",
+};
+
+const SaveStatus = ({ status }) => (
+  <p role="status" className="font-semibold">
+    {SAVE_STATUS[status] || "Saves by itself once you make a change"}
+  </p>
 );
+
+const TemplateButton = ({ template, active, onOpen, onDelete, confirmDelete }) => {
+  const [asking, setAsking] = useState(false);
+
+  return (
+    <div
+      className={`group flex items-start gap-2 rounded-[12px] px-3 py-2 transition-colors ${
+        active ? "bg-brand/10" : "hover:bg-ink-faint/5"
+      }`}
+    >
+      <button onClick={onOpen} className="min-w-0 flex-1 text-left">
+        <span
+          className={`block truncate text-[14px] ${
+            active ? "font-semibold text-brand" : "text-ink"
+          }`}
+        >
+          {template.name}
+        </span>
+        {template.description && (
+          <span className="block truncate text-[12px] text-ink-faint">
+            {template.description}
+          </span>
+        )}
+      </button>
+      {asking ? (
+        <span className="flex shrink-0 gap-3 text-[13px] font-semibold">
+          <button onClick={onDelete} className="text-red-600">
+            Delete
+          </button>
+          <button autoFocus onClick={() => setAsking(false)} className="text-ink-muted">
+            Keep
+          </button>
+        </span>
+      ) : (
+        onDelete && (
+          <button
+            onClick={confirmDelete ? () => setAsking(true) : onDelete}
+            aria-label={`Delete ${template.name}`}
+            className="mt-0.5 shrink-0 text-ink-faint transition-opacity hover:text-red-500 focus:opacity-100 group-hover:opacity-100 lg:opacity-0"
+          >
+            <Trash2 size={14} />
+          </button>
+        )
+      )}
+    </div>
+  );
+};
 
 const SaveAsDialog = ({ defaultName, busy, onCancel, onSave }) => {
   const [name, setName] = useState(defaultName === "Untitled draft" ? "" : defaultName);

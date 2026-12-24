@@ -30,7 +30,9 @@ PROTECTED = [
     ("POST", "/api/drafts/userTemplates", {"json": {"userId": "victim", "name": "N", "content": "C"}}),
     ("POST", "/api/drafts/userTemplates/upload", {"data": {"userId": "victim"}, "files": FILE}),
     ("DELETE", "/api/drafts/userTemplates/t1", {"params": {"userId": "victim"}}),
-    ("POST", "/api/drafts/saveDraft", {"json": {"userId": "victim", "documentContent": "C"}}),
+    ("GET", "/api/drafts/mine", {"params": {"userId": "victim"}}),
+    ("PUT", "/api/drafts/mine/d1", {"json": {"userId": "victim", "name": "N", "content": "C"}}),
+    ("DELETE", "/api/drafts/mine/d1", {"params": {"userId": "victim"}}),
     ("GET", "/api/chats", {"params": {"userId": "victim"}}),
     ("DELETE", "/api/chats", {"params": {"userId": "victim"}}),
     ("DELETE", "/api/chats/c1", {"params": {"userId": "victim"}}),
@@ -61,6 +63,8 @@ def test_uses_the_token_uid_and_ignores_a_supplied_user_id(method, url, kwargs):
     firestore = MagicMock()
     document = firestore.collection.return_value.document
     document.return_value.get.return_value.exists = False
+    items = document.return_value.collection.return_value
+    items.document.return_value.get.return_value.exists = False
     document.return_value.collection.return_value.stream.return_value = []
 
     with patch.object(

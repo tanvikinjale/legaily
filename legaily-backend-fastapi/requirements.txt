@@ -51,6 +51,9 @@ httpx==0.28.1
 
 # Document generation — app/drafts convertFile
 reportlab==5.0.0
+# Joins Hindi and other Indian letters correctly in reportlab's PDFs
+# (app/drafts/pdf_fonts.py).
+uharfbuzz==0.57.0
 python-docx==1.2.0
 
 # Test-only, used by tests/

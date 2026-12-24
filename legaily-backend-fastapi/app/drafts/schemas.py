@@ -1,7 +1,7 @@
 """Pydantic request/response models for drafts — migrated from
 legaily-backend-node/controllers/draftController.js.
 """
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TemplateInfo(BaseModel):
@@ -16,11 +16,30 @@ class ConvertFileRequest(BaseModel):
     fileName: str = ""
 
 
+class DraftSummary(BaseModel):
+    id: str
+    name: str
+    updated_at: str = ""
+
+
+class SavedDraft(DraftSummary):
+    revision: int
+
+
+class Draft(SavedDraft):
+    content: str
+
+
 class SaveDraftRequest(BaseModel):
-    documentContent: str = ""
+    name: str = Field("", max_length=200)
+    content: str = ""
+    # The revision the editor last saw; 0 for a new draft.
+    revision: int = Field(0, ge=0)
+    # Random id of the open editor, so it can resend its own save.
+    editor: str = Field("", max_length=64)
 
 
-class SaveDraftResponse(BaseModel):
+class MessageResponse(BaseModel):
     message: str
 
 
