@@ -4,7 +4,6 @@ import {
   ArrowRight,
   CalendarDays,
   FileText,
-  FolderUp,
   MessageSquare,
   PenLine,
   Scale,
@@ -20,7 +19,7 @@ import { useAuth } from "../auth/AuthContext";
 
 // Replaces three abstract claims, two of which described the same page
 // (Doc.AI) and one of which — "find and view all case documents in a sorted
-// manner" — described no feature that exists. These are the six things the
+// manner" — described no feature that exists. These are the things the
 // app actually does, each linked to the page that does it; the previous
 // cards were decorative, leaving the upload CTA as the only route off this
 // page. Grouped because the app serves two quite different readers.
@@ -62,12 +61,6 @@ const FEATURE_GROUPS = [
         title: "Track your hearings",
         body: "A diary that syncs to your Google Calendar, so a date never slips.",
         to: "/adv.diary",
-      },
-      {
-        icon: FolderUp,
-        title: "Share case documents",
-        body: "Upload a filing and get a share code. Anyone you give it to can download the document.",
-        to: "/share",
       },
     ],
   },
@@ -166,7 +159,11 @@ export default function Home() {
             <h2 className="mb-4 text-[13px] font-bold uppercase tracking-wide text-ink-faint">
               {group.audience}
             </h2>
-            <div className="grid gap-5 md:grid-cols-3">
+            <div
+              className={`grid gap-5 ${
+                group.items.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"
+              }`}
+            >
               {group.items.map(({ icon: Icon, title, body, to }) => (
                 <Link
                   key={title}

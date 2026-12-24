@@ -97,7 +97,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 
   ⚠️ **The role grants nothing.** It's self-declared personalisation. The user's identity is now verified, but the role is just what they typed; a permission would need a role assigned server-side.
 
-- **Document sharing** — `ShareDocument.jsx` at `/share`. Upload a PDF → get a share code; paste a code → download the document.
+- **Document sharing** (**hidden since 2026-12-25** at the user's request: no real use yet, and it can't work without Firebase Storage) — the menu link and the Home card are gone; the page and its routes still exist. To bring it back, restore the entries in `Header.jsx` and `Home.jsx`. `ShareDocument.jsx` at `/share`. Upload a PDF → get a share code; paste a code → download the document.
 
   **This replaced `JudgeView.jsx` and `LawyerView.jsx` (both deleted).** That pair framed the feature as a judge handing a document to a lawyer, and it could not work: files were stored at `{email}/{uuid}/` and `retrieve_file` listed the prefix for the **caller's own** email, so the only person who could redeem a code was the person who created it. Lawyer View's "Enter Email" box was decorative — the code sent `localStorage.email`, not the typed value. Nothing enforced the roles either; both screens were visible to any signed-in user, and Judge View's "Review" button had no handler.
 

@@ -29,7 +29,7 @@ and advocates who want the drafting and diary work to take less time.
 |---|---|
 | **Draft editor** | Nine ready Indian templates (legal notice, S.138 cheque-bounce notice, affidavit, bail application, consumer complaint, rent agreement, power of attorney, RTI application, vakalatnama), your own saved templates, Word import, and PDF/DOCX export with basic formatting. |
 | **Advocate diary** | Hearings calendar that syncs new entries to Google Calendar. |
-| **Document sharing** | Upload a file, get a share code, hand the code to whoever needs the document. |
+| **Document sharing** | Hidden for now: not linked from the app. Upload a file, get a share code, hand the code to whoever needs the document. |
 
 ---
 

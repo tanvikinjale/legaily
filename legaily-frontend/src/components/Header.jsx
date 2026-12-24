@@ -9,7 +9,7 @@ const Header = () => {
   const navigate = useNavigate();
   const { user, loading } = useAuth();
 
-  // Below `lg` the seven links don't fit, so they move into a menu.
+  // Below `lg` the links don't fit, so they move into a menu.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
 
@@ -43,9 +43,7 @@ const Header = () => {
     ["Doc.AI", "/doc.ai"],
     ["Case Search", "/available-documents"],
     ["Chatbot", "/query-page"],
-    // "Judge View" and "Lawyer View" were the same feature split by a role
-    // nothing checked; they are one "Share" screen now.
-    ["Share", "/share"],
+    // Sharing (/share) is hidden for now: see "Document sharing" in CLAUDE.md.
     ["Drafts", "/drafts"],
     ["Adv.Diary", "/adv.diary"],
   ];
