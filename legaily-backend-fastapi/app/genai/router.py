@@ -14,12 +14,16 @@ live testing. Keep anything new that blocks off the loop.
 """
 import logging
 from typing import Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from google.genai import errors as genai_errors
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.dependencies import get_current_user_id
+from app.chats import service as chats
+from app.core.errors import ApiError
 from app.core.guards import RateLimitDetail
 from app.genai import chatbot
 from app.genai.case_search import SearchLimitReached, search_cases
@@ -33,7 +37,7 @@ from app.genai.rag import (
     outage_message,
 )
 from app.genai.search_terms import MAX_DESCRIPTION, SearchSuggestions, suggest
-from app.genai.schemas import ChatReply, ChatRequest, QueryModel
+from app.genai.schemas import ChatRequest, ChatResponse, ChatTurn, QueryModel
 from app.profile.service import role_of
 
 logger = logging.getLogger(__name__)
@@ -95,26 +99,80 @@ async def suggest_searches(query: QueryModel):
         ) from exc
 
 
-@router.post("/chatbot", response_model=ChatReply, dependencies=[RateLimitDetail])
+@router.post("/chatbot", response_model=ChatResponse, dependencies=[RateLimitDetail])
 async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)):
     """General legal guidance. Costs one Gemini call — no Indian Kanoon
     lookup, so nothing is charged to the prepaid balance.
+
+    With `save`, the conversation lives in Firestore (app/chats) and its
+    history comes from there, not from the request.
 
     Rate limited like the other GenAI routes: the Gemini free tier is shared
     with /process_pdf/, so an unthrottled chat loop would starve document
     Q&A as well as itself.
     """
-    if not payload.user_message.strip():
+    text = payload.user_message.strip()
+    if not text:
         raise HTTPException(status_code=400, detail="No message provided")
+    if len(text) > chatbot.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Please keep messages under {chatbot.MAX_MESSAGE_CHARS:,} characters. "
+            "For a long document, upload it to Doc.AI.",
+        )
 
+    message_id = str(payload.message_id or uuid4())
+    # A new conversation takes its first message's id, so a retry of that
+    # message finds the conversation instead of starting a second one.
+    chat_id = payload.conversation_id or message_id
+    is_new = False
+    history = payload.history
+
+    if payload.save:
+        messages = await _saved_messages(user_id, chat_id)
+        if messages is None:
+            if payload.conversation_id:
+                raise HTTPException(status_code=404, detail="This chat no longer exists.")
+            is_new, messages = True, []
+        already = chats.stored_reply(messages, message_id)
+        if already:
+            return ChatResponse(**already.model_dump(), conversation_id=chat_id, saved=True)
+        if chats.is_full(messages):
+            raise HTTPException(
+                status_code=400, detail="This chat has reached its limit. Please start a new one."
+            )
+        history = [ChatTurn.model_validate(m) for m in messages]
+
+    recent = chatbot.fit_history(history)
     try:
         role = await role_of(user_id)
-        return await chatbot.answer(payload.user_message, payload.history, role)
+        reply = await chatbot.answer(text, recent, role)
     except Exception as exc:
-        logger.error(f"Chatbot error: {exc}")
+        logger.error("Chatbot error: %s: %s", type(exc).__name__, exc)
+        busy = outage_message(exc)
         raise HTTPException(
-            status_code=502, detail="The assistant is unavailable right now."
+            status_code=503 if busy else 502,
+            detail=busy or "The assistant is unavailable right now.",
         ) from exc
+
+    saved = payload.save and await run_in_threadpool(
+        chats.save_exchange, user_id, chat_id, message_id, text, reply, is_new=is_new
+    )
+    return ChatResponse(
+        **reply.model_dump(),
+        # No id for a new chat that couldn't be stored: there is nothing to continue.
+        conversation_id=chat_id if payload.save and (saved or not is_new) else None,
+        saved=saved,
+        history_trimmed=len(recent) < len(history),
+    )
+
+
+async def _saved_messages(user_id: str, chat_id: str) -> Optional[list]:
+    try:
+        return await run_in_threadpool(chats.find_messages, user_id, chat_id)
+    except ApiError as exc:
+        # This route answers with {"detail": ...}, not ApiError's {"error": ...}.
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @router.post("/process_pdf/", dependencies=[RateLimitDetail])

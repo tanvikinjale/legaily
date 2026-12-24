@@ -7,7 +7,9 @@ Extended with Indian Kanoon's search filters. All optional, so the original
 """
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel
+from uuid import UUID
+
+from pydantic import BaseModel, Field
 
 
 class QueryModel(BaseModel):
@@ -35,12 +37,24 @@ class ChatTurn(BaseModel):
     # already uses for its own transcript; app/genai/chatbot.py maps it.
     role: Literal["user", "bot"]
     content: str
+    # Only on bot turns. Part of the history so "explain step 2" works.
+    potential_charges: List[str] = []
+    rights: List[str] = []
+    next_steps: List[str] = []
 
 
 class ChatRequest(BaseModel):
     user_message: str
-    # Optional so the original one-shot request body still works.
-    history: List[ChatTurn] = []
+    # True keeps the conversation in Firestore (app/chats), and its history is
+    # then read from there. False stores nothing, so the caller has to send
+    # `history` itself; it is ignored when saving.
+    save: bool = False
+    history: List[ChatTurn] = Field(default=[], max_length=200)
+    # The saved conversation to continue. Omitted for a new one.
+    conversation_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,64}$")
+    # Chosen by the client and kept when it retries, so a message whose answer
+    # got lost on the way back isn't answered (or stored) twice.
+    message_id: Optional[UUID] = None
 
 
 class ChatReply(BaseModel):
@@ -51,6 +65,17 @@ class ChatReply(BaseModel):
     potential_charges: List[str] = []
     rights: List[str] = []
     next_steps: List[str] = []
+
+
+class ChatResponse(ChatReply):
+    """What /chatbot returns. Separate from ChatReply so the model is never
+    asked to fill these in."""
+
+    conversation_id: Optional[str] = None
+    # False if nothing was stored, whether by choice or because it failed.
+    saved: bool = False
+    # The conversation is too long to send whole; the oldest part was left out.
+    history_trimmed: bool = False
 
 
 # --- /process_pdf/ ---------------------------------------------------------

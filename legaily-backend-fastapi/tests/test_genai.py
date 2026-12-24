@@ -609,18 +609,6 @@ def test_chatbot_sends_prior_turns_so_follow_ups_make_sense():
     assert contents[-1].parts[0].text == "what if they refuse?"
 
 
-def test_chatbot_caps_history_length_to_bound_the_prompt():
-    long_history = [{"role": "user", "content": f"msg {i}"} for i in range(40)]
-
-    with patch.object(
-        chatbot_mod, "generate_content", new=AsyncMock(return_value=CHAT_JSON)
-    ) as mock_llm:
-        client.post("/chatbot", json={"user_message": "next", "history": long_history})
-
-    contents = mock_llm.await_args[0][0]
-    assert len(contents) == chatbot_mod.MAX_HISTORY_TURNS + 1
-
-
 def test_chatbot_strips_markdown_the_model_emits_anyway():
     messy = json.dumps(
         {

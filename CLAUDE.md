@@ -50,7 +50,12 @@ There is no root-level package.json, workspace config, or CI — each service is
 
   **Written for the user's role**, like Doc.AI: `chatbot.AUDIENCES` sets the style from the profile role, read server-side. The "Never" rules and the 112 rule sit outside it and apply to everyone; keep them there.
 
-  Multi-turn: the frontend sends prior turns as `history` (it holds no server session), capped at `MAX_HISTORY_TURNS = 12` to bound the prompt. Roles are mapped `bot → model` for Gemini. `history` is optional, so the original one-shot body still works.
+  **Saved chats** (`app/chats/`): Firestore `chats/{userId}/conversations/{id}`, **one document per conversation** with its messages in an array, so deleting or expiring it leaves nothing behind (Firestore doesn't cascade to subcollections). The 1MB document limit is handled by `is_full()`. With `save: true` the server reads the history itself and ignores any in the request; "Don't save this chat" sends `save: false` plus its own `history`, and nothing is stored.
+  - **History** is every turn that fits `MAX_HISTORY_TOKENS`, including the lists with numbered steps, so "explain step 2" works. When the oldest turns are left out, `history_trimmed` makes the page say so.
+  - **Retries**: the client picks `message_id` and reuses it when resending; an answered message returns its stored reply. A new conversation's id is its first message's id.
+  - **Retention**: 90 days after the last message. The code never returns an expired chat, and deletes it the next time its owner lists their chats. ⚠️ Owners who never return need a **Firestore TTL policy**, which is not set up: `gcloud firestore fields ttls update expires_at --collection-group=conversations --enable-ttl`.
+  - The open chat is in the URL (`?chat=<id>`), an opaque id only its owner can load. **Never log message text.**
+  - **Next phases, agreed 2026-12-24**: test questions, a per-conversation case file of facts (never shared between conversations: advocates have many clients), then retrieval from official statute text with citation checks, then per-user caps and streaming.
 
   **Safety posture — don't loosen without thinking about who's reading.** The system prompt forbids inventing section numbers, claiming to be a lawyer, and promising outcomes; it points at real help (DLSA, NLSA helpline 15100, 112 for emergencies). The UI carries a matching always-visible disclaimer. Same reasoning as the judgment explainer's.
 - **Indian case search** — `POST /ask`, backed by the **live Indian Kanoon API** (`app/genai/kanoon.py`) with the local dataset as an automatic fallback. This replaced the previous local-only search; anything claiming `/ask` is "not a live external API integration" is out of date.
@@ -117,7 +122,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (257 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (283 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
@@ -191,7 +196,7 @@ The Firebase **client SDK owns the session**. `SignIn.jsx` calls `signIn()` in `
 
 ### Backend (`legaily-backend-fastapi/app/`)
 
-**The only backend.** Package layout: `auth/`, `cases/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
+**The only backend.** Package layout: `auth/`, `cases/`, `chats/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
 
 Migrated routes preserve their origin's exact request/response shapes — status codes, JSON keys, even plain-text vs. JSON error bodies, and the old top-level `main.py`'s `{"detail": ...}` vs. the Node backend's `{"error": ...}` convention, both kept rather than unified. Routes added since (`/chatbot`, `/api/cases/*`, `/api/profile`, the drafts template endpoints) use `{"error": ...}` under `/api/*` and `{"detail": ...}` at the top level, matching that split. See `migration/plan.md` §5 and the callouts below.
 
@@ -219,7 +224,8 @@ Endpoint status:
 | POST | `/ask/suggest` | ✅ New, tested | Up to 3 legal search terms for a problem described in everyday words, any language (`app/genai/search_terms.py`). One Gemini call, **no** Indian Kanoon call: the user picks one before anything is searched |
 | GET/PUT | `/api/profile` | ✅ New, tested | Display name + self-declared role, Firestore `profiles/{userId}`. A **single document** per user — correct here, unlike the list-shaped features. `GET /api/profile/roles` serves the allowed values so the dropdown and the server validation can't drift. ⚠️ The role is **descriptive, not an authorisation claim** |
 | GET/POST, PATCH/DELETE | `/api/cases/saved`, `/api/cases/saved/{case_id}` | ✅ New, tested | Per-user saved cases with a private note, Firestore `saved_cases/{userId}/cases/{case_id}`, newest first. Saving uses `create()`, not `set()`, so saving again never wipes the note. `source` is worked out from the id (Indian Kanoon ids are numeric, offline ones are neutral citations like "2024 INSC 1055"), and `GET /api/cases/{tid}` refuses non-numeric ids without paying for a lookup. Not rate limited: costs nothing. Frontend: `src/api/useSavedCases.js` + `SavedCaseControls.jsx`, shared by the search and judgment pages |
-| POST | `/chatbot` | ✅ **New — was dead from day one** | General Indian-law Q&A via Gemini JSON mode. Optional `history` for multi-turn. Rate limited; no Indian Kanoon call, so no prepaid spend. 502 on a malformed model response |
+| POST | `/chatbot` | ✅ **New — was dead from day one** | General Indian-law Q&A via Gemini JSON mode. Saves to and reads history from `app/chats` with `save: true`; otherwise takes `history`. Messages up to 8,000 characters. 503 with a readable message on a Gemini outage. Rate limited; no Indian Kanoon call, so no prepaid spend. 502 on a malformed model response |
+| GET/DELETE | `/api/chats`, `/api/chats/{chat_id}` | ✅ New, tested | List (without messages), open, delete one, delete all. Messages are only ever added by `/chatbot`. Not rate limited: costs nothing |
 | POST | `/process_pdf/` | ✅ Migrated, tested, **rewritten twice** | Sends the **whole PDF** to Gemini (inline ≤18MB, Files API up to 40MB) instead of answering from top-4 retrieved chunks. Answers in `translation_language` directly. Rate limited; 400 non-PDF / unknown language, 413 >40MB, 422 unreadable PDF (see Features) |
 
 ### GenAI pipeline (`app/genai/`)

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import service as auth_service
 from app.cases import service as cases_service
+from app.chats import service as chats_service
 from app.documents import service as documents_service
 from app.drafts import service as drafts_service
 from app.main import app
@@ -30,6 +31,9 @@ PROTECTED = [
     ("POST", "/api/drafts/userTemplates/upload", {"data": {"userId": "victim"}, "files": FILE}),
     ("DELETE", "/api/drafts/userTemplates/t1", {"params": {"userId": "victim"}}),
     ("POST", "/api/drafts/saveDraft", {"json": {"userId": "victim", "documentContent": "C"}}),
+    ("GET", "/api/chats", {"params": {"userId": "victim"}}),
+    ("DELETE", "/api/chats", {"params": {"userId": "victim"}}),
+    ("DELETE", "/api/chats/c1", {"params": {"userId": "victim"}}),
     ("GET", "/api/profile", {"params": {"userId": "victim"}}),
     ("PUT", "/api/profile", {"json": {"userId": "victim", "displayName": "X"}}),
 ]
@@ -62,6 +66,8 @@ def test_uses_the_token_uid_and_ignores_a_supplied_user_id(method, url, kwargs):
     with patch.object(
         auth_service, "verify_firebase_token", return_value={"uid": "attacker", "email": "a@example.com"}
     ), patch.object(cases_service, "get_firestore_client", return_value=firestore), patch.object(
+        chats_service, "get_firestore_client", return_value=firestore
+    ), patch.object(
         drafts_service, "get_firestore_client", return_value=firestore
     ), patch.object(profile_service, "get_firestore_client", return_value=firestore):
         response = client.request(method, url, headers={"Authorization": "Bearer ok"}, **kwargs)

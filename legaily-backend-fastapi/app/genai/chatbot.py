@@ -37,9 +37,12 @@ from app.genai.schemas import ChatReply, ChatTurn
 
 logger = logging.getLogger(__name__)
 
-# Bounds the prompt (and the bill) no matter how long a conversation runs.
-# Turns, not messages — roughly six exchanges of context.
-MAX_HISTORY_TURNS = 12
+# Bounds the prompt (and the bill) no matter how long a conversation runs. A
+# token budget rather than a turn count: most chats fit whole, and a few very
+# long messages can't blow past it.
+MAX_HISTORY_TOKENS = 20_000
+# Room for a pasted notice. Longer documents belong in Doc.AI.
+MAX_MESSAGE_CHARS = 8_000
 
 # Who the reply is written for, by profile role. The same idea as
 # rag.AUDIENCES, worded for conversation: style only, and the "Never" rules
@@ -89,6 +92,42 @@ If the question is not about law at all, say so briefly in lawyer_response and l
 If someone describes being in immediate danger, tell them to contact the police on 112 first, before anything else."""
 
 
+def _turn_text(turn: ChatTurn) -> str:
+    """A turn as the person saw it. Steps are numbered like on the page, so
+    "explain step 2" means the same thing to the model."""
+    parts = [turn.content]
+    for title, items in (
+        ("Potential charges", turn.potential_charges),
+        ("Rights", turn.rights),
+    ):
+        if items:
+            parts.append(title + ":\n" + "\n".join(f"- {item}" for item in items))
+    if turn.next_steps:
+        steps = "\n".join(f"{n}. {step}" for n, step in enumerate(turn.next_steps, 1))
+        parts.append("Next steps:\n" + steps)
+    return "\n\n".join(parts)
+
+
+def _estimated_tokens(text: str) -> int:
+    # Bytes, not characters: Indian scripts take 3 bytes a character and also
+    # cost more tokens, so this errs on the safe side for them.
+    return len(text.encode("utf-8")) // 4 + 1
+
+
+def fit_history(history: List[ChatTurn]) -> List[ChatTurn]:
+    """The most recent turns that fit the budget, starting with a question."""
+    budget = MAX_HISTORY_TOKENS
+    start = len(history)
+    while start > 0:
+        budget -= _estimated_tokens(_turn_text(history[start - 1]))
+        if budget < 0:
+            break
+        start -= 1
+    while start < len(history) and history[start].role == "bot":
+        start += 1
+    return history[start:]
+
+
 def _to_contents(history: List[ChatTurn], user_message: str) -> list:
     """Build the SDK's multi-turn form.
 
@@ -97,9 +136,9 @@ def _to_contents(history: List[ChatTurn], user_message: str) -> list:
     leaking the SDK's vocabulary into the API.
     """
     contents = []
-    for turn in history[-MAX_HISTORY_TURNS:]:
+    for turn in history:
         role = "user" if turn.role == "user" else "model"
-        contents.append(types.Content(role=role, parts=[types.Part(text=turn.content)]))
+        contents.append(types.Content(role=role, parts=[types.Part(text=_turn_text(turn))]))
     contents.append(types.Content(role="user", parts=[types.Part(text=user_message)]))
     return contents
 
@@ -123,6 +162,7 @@ async def answer(
     user_message: str, history: List[ChatTurn] | None = None, role: str = ""
 ) -> ChatReply:
     """One chatbot turn, in the style for `role` (the user's profile role).
+    `history` should have been through fit_history().
     Raises on an unusable model response."""
     raw = await generate_content(
         _to_contents(history or [], user_message),
@@ -135,7 +175,8 @@ async def answer(
     except (ValueError, TypeError) as exc:
         # JSON mode makes this unlikely, not impossible — a truncated
         # response still parses as invalid JSON.
-        logger.error("Chatbot returned unusable JSON: %s", str(raw)[:300])
+        # Never log the text itself: it describes someone's legal problem.
+        logger.error("Chatbot returned unusable JSON (%d characters)", len(raw or ""))
         raise ValueError("The assistant returned a malformed response.") from exc
 
     return _clean(reply)
