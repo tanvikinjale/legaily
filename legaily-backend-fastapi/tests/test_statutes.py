@@ -1,7 +1,7 @@
 """The Acts' text, and finding the sections a reply refers to."""
 import pytest
 
-from app.genai import statutes
+from app.genai import chatbot, statutes
 
 
 @pytest.mark.parametrize("code, count", [("BNS", 358), ("BNSS", 531)])
@@ -92,3 +92,12 @@ def test_the_last_reply_is_included_and_the_size_is_bounded():
     everything = "Sections " + ", ".join(str(n) for n in range(1, 359)) + " of the BNS"
     assert len(statutes.as_prompt(everything)) < statutes.MAX_PROMPT_CHARS + 500
     assert statutes.as_prompt("My landlord wants me out in 10 days") == ""
+
+
+def test_the_bot_gets_every_heading_whatever_the_role():
+    for role in ("", "Advocate"):
+        lines = chatbot.system_instruction(role).splitlines()
+        bns, bnss = (next(i for i, x in enumerate(lines) if x.startswith(f"SECTIONS OF THE {c} ")) for c in ("BNS", "BNSS"))
+        assert lines[bns + 101] == "101 Murder" and bnss - bns == 359
+        assert lines[bnss + 528] == "528 Saving of inherent powers of High Court"
+        assert lines[bnss + 531].startswith("531 ") and lines[bnss + 532] == ""

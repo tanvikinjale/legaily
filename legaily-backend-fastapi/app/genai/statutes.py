@@ -113,6 +113,16 @@ def cited(*texts: str) -> List[CitedSection]:
     return result
 
 
+@lru_cache(maxsize=1)
+def headings() -> str:
+    """Every section's number and heading, for the bot to pick numbers from."""
+    lines = []
+    for code, act in (("BNS", "Bharatiya Nyaya Sanhita"), ("BNSS", "Bharatiya Nagarik Suraksha Sanhita")):
+        lines.append(f"SECTIONS OF THE {code} ({act}, 2023), as enacted")
+        lines += [f"{s.number} {s.heading}" for (c, _), s in _sections().items() if c == code]
+    return "\n".join(lines)
+
+
 # The old codes' numbers were reused by these, for different things.
 _REPLACED_BY = {"IPC": "BNS", "CrPC": "BNSS"}
 # About 6,000 tokens. The longest section (definitions) alone is 12,600.

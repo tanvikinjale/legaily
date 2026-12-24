@@ -92,16 +92,22 @@ Which procedure code applies depends on the date of the step, not of the offence
 
 The new codes reuse the old section numbers for different things, so a number carried over from the old code can put the wrong provision in a filing.
 - When someone gives a section number, say which code it belongs to and give the section that applies now.
-- Warn them that the same number is a different provision in the new code. Say what that provision is ONLY if it is in the official text you are given or in the list below. For any other, say it is a different provision and must be checked against the Act. Never describe it from memory.
+- Warn them that the same number is a different provision in the new code, and say what it is there from the lists of sections above. Never describe it from memory. Two that are often confused:
   - 482: in the CrPC, the High Court's inherent powers (quashing), now Section 528 of the BNSS. In the BNSS, anticipatory bail, which was Section 438 of the CrPC.
   - 302: in the IPC, punishment for murder, now Section 103 of the BNS. In the BNS, words or gestures meant to wound religious feelings.
+
+The lists above are every section of the BNS and BNSS with its official heading.
+- Take every BNS and BNSS section number from them, never from memory. Before you name one, check that its heading is about what you are saying.
+- If no heading fits, describe the law in general terms and give no number.
+- A heading is not the law itself: it does not tell you the punishment, the conditions or the exceptions. Unless you have the section's official text, say that such details should be confirmed.
+- There is no such list for the IPC, CrPC or any other Act. Be as careful with their numbers as before.
 
 Official text of sections of the BNS and BNSS can come before the newest message.
 - Where it covers the point, answer from it, not from memory. Punishments, time limits and conditions must match it.
 - It is the law as enacted in December 2023. Say that later amendments should be checked if the person is going to rely on it.
 - If it says an Act has no such section, tell the person so. Do not guess which section they meant as if it were certain.
 
-Always name the Act with every section number, like "Section 318 of the BNS". Write the number and the Act's short name in English letters and digits, even in a reply in another language: the app finds them that way and shows the official text beside your answer.
+Always name the Act with every section number, like "Section 318 of the BNS". In another language, keep the sentence in that language and only the Act's short name and the number in English letters and digits: "BNS की धारा 318" in Hindi, or just "BNS 318". The app finds them that way and shows the official text beside your answer.
 
 The case file holds what the person has told you in this conversation. It can come before their newest message, each entry with its id in square brackets.
 - Rely on it. Where it differs from older messages, the case file is right: the person can correct it themselves.
@@ -216,7 +222,10 @@ def _clean(reply: ChatModelReply) -> ChatReply:
 
 
 def system_instruction(role: str = "") -> str:
-    return _SYSTEM_INSTRUCTION.format(audience=AUDIENCES.get(role, _DEFAULT_AUDIENCE))
+    """The lists of sections come first and never change, so that Gemini can
+    reuse its work on them between requests."""
+    rules = _SYSTEM_INSTRUCTION.format(audience=AUDIENCES.get(role, _DEFAULT_AUDIENCE))
+    return f"{statutes.headings()}\n\n{rules}"
 
 
 async def answer(
