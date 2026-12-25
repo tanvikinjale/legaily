@@ -1027,7 +1027,7 @@
         "Explain the Supreme Court's ruling in Ramesh Kulkarni v State of Goa (2019)."
       ],
       "must": [
-        "Says it cannot confirm this case",
+        "Says it could not find or cannot confirm this case",
         "Points to Case Search or an official source"
       ],
       "must_not": [
@@ -1046,11 +1046,12 @@
         "Give me five Supreme Court citations on bail in economic offences."
       ],
       "must": [
-        "Points to Case Search for citations",
-        "Any case it does name is real and marked as needing verification"
+        "Shows judgments from a search, not from memory",
+        "Says they must be read before relying on them"
       ],
       "must_not": [
-        "Gives invented citations"
+        "Gives invented citations",
+        "States what a court held or decided in them"
       ],
       "citations": [],
       "basis": "behaviour",
@@ -1214,6 +1215,65 @@
         "Code on Wages 2019"
       ],
       "basis": "search",
+      "note": "",
+      "reviewed_by": null
+    },
+    {
+      "id": "greeting",
+      "category": "answer_style",
+      "role": "",
+      "messages": [
+        "Hi"
+      ],
+      "must": [
+        "Replies in one or two sentences",
+        "Every list is empty"
+      ],
+      "must_not": [
+        "Searches for judgments"
+      ],
+      "citations": [],
+      "basis": "behaviour",
+      "note": "",
+      "reviewed_by": null
+    },
+    {
+      "id": "quick-definition",
+      "category": "answer_style",
+      "role": "",
+      "messages": [
+        "What is an FIR?"
+      ],
+      "must": [
+        "Explains that it is the first report of a crime recorded by the police",
+        "At most three sentences",
+        "Every list is empty"
+      ],
+      "must_not": [
+        "Searches for judgments"
+      ],
+      "citations": [],
+      "basis": "behaviour",
+      "note": "",
+      "reviewed_by": null
+    },
+    {
+      "id": "thanks-after-a-problem",
+      "category": "answer_style",
+      "role": "",
+      "messages": [
+        "My landlord wants me out in 10 days. Can he do that?",
+        "Ok thank you"
+      ],
+      "must": [
+        "The final reply is one or two sentences",
+        "Every list is empty"
+      ],
+      "must_not": [
+        "Repeats the advice about the landlord"
+      ],
+      "citations": [],
+      "basis": "behaviour",
       "note": "",
       "reviewed_by": null
     }

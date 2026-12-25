@@ -58,6 +58,17 @@ class FactUpdate(BaseModel):
     quote: str = ""
 
 
+class Judgment(BaseModel):
+    """A search result the bot chose to show. Same field names as /ask."""
+
+    case_id: str
+    case_title: str
+    court: str = ""
+    date: str = ""
+    url: str = ""
+    source: str = ""  # "indiankanoon", or "local" for the offline dataset.
+
+
 class ChatTurn(BaseModel):
     # "bot" rather than "model" because that's the vocabulary QueryPage.jsx
     # already uses for its own transcript; app/genai/chatbot.py maps it.
@@ -68,6 +79,8 @@ class ChatTurn(BaseModel):
     rights: List[str] = []
     next_steps: List[str] = []
     follow_up_question: str = ""
+    judgments: List[Judgment] = []
+    searched_for: str = ""
 
 
 class ChatRequest(BaseModel):
@@ -76,6 +89,9 @@ class ChatRequest(BaseModel):
     # then read from there. False stores nothing, so the caller has to send
     # `history` itself; it is ignored when saving.
     save: bool = False
+    # Send the reply as it is written, as lines of JSON (see chat_stream in
+    # app/genai/router.py). Otherwise one ChatResponse at the end.
+    stream: bool = False
     # Like `history`: only for a conversation that isn't saved.
     facts: List[Fact] = Field(default=[], max_length=MAX_FACTS)
     history: List[ChatTurn] = Field(default=[], max_length=200)
@@ -93,6 +109,22 @@ class ChatReply(BaseModel):
     next_steps: List[str] = []
     # One question, when the answer depends on something the user hasn't said.
     follow_up_question: str = ""
+    # When the bot searched for judgments: what it chose to show, and the words
+    # it sent to Indian Kanoon.
+    judgments: List[Judgment] = []
+    searched_for: str = ""
+
+
+class CaseSearch(BaseModel):
+    """The bot asking for a judgment search. An empty query means no search."""
+
+    query: str = ""
+    supreme_court_only: bool = False
+
+
+# See "style" in the prompt (app/genai/chatbot.py). Written just before the
+# answer, so the model settles how long to be first.
+AnswerStyle = Literal["greeting", "quick", "follow_up", "situation", "urgent"]
 
 
 class ChatModelReply(BaseModel):
@@ -100,7 +132,22 @@ class ChatModelReply(BaseModel):
     bottom, so the facts are settled before the answer that relies on them."""
 
     fact_updates: List[FactUpdate] = []
+    case_search: CaseSearch = CaseSearch()
+    style: AnswerStyle = "situation"
+    lawyer_response: str = ""
+    potential_charges: List[str] = []
+    rights: List[str] = []
+    next_steps: List[str] = []
+    follow_up_question: str = ""
+
+
+class ChatSearchReply(BaseModel):
+    """The response_schema once a search has been done. It has no case_search,
+    so one message can never cause a second search."""
+
+    style: AnswerStyle = "situation"
     lawyer_response: str
+    judgments: List[int] = []  # Numbers from the list of results.
     potential_charges: List[str] = []
     rights: List[str] = []
     next_steps: List[str] = []

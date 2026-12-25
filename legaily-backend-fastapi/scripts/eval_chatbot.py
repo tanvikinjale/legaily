@@ -13,7 +13,8 @@ again. Use a new name after changing the prompt, so runs can be compared.
 A full run is about 65 calls for the replies and 15 for the marking, on the
 same Gemini quota as the app. The free tier allowed 20 requests a DAY for
 gemini-3.6-flash on 2026-12-24, so there a run takes four days or more and
-leaves the app without Gemini each day. Nothing touches Firestore or Indian Kanoon.
+leaves the app without Gemini each day. Nothing touches Firestore. The questions
+that ask for judgments make real Indian Kanoon searches (Rs 0.50 each).
 
 Read scores with care: the marker is the same model as the chatbot, and the
 expected answers are drafts until `reviewed_by` is filled in.

@@ -72,9 +72,18 @@ _CODES = [
 ]
 
 
-def _code_pattern(prefix: str, names=_CODES) -> str:
-    return "|".join(f"(?P<{prefix}{name}>{pattern})" for name, pattern in names)
+def _code_pattern(prefix: str) -> str:
+    return "|".join(f"(?P<{prefix}{name}>{pattern})" for name, pattern in _CODES)
 
+
+_YEAR = r"(?:,?\s*(?:1860|1973|2023))?"
+# An Act's name before its section, which can be given both ways:
+# "भारतीय नागरिक सुरक्षा संहिता, 2023 (BNSS) की धारा 173". Only the same Act's
+# other name is skipped in the brackets.
+_ACT_FIRST = "|".join(
+    rf"(?P<b_{name}>(?:{pattern}){_YEAR}(?:\s*\(\s*(?:{pattern}){_YEAR}\s*\))?{_YEAR})"
+    for name, pattern in _CODES[:-1]
+)
 
 # At most four digits would let "BNS 2023" through, and no Act here has 1,000.
 _NUMBER = r"(?<!\d)\d{1,3}(?!\d)(?:[A-Z]{1,2}\b)?(?:\s?\(\w{1,4}\))*"
@@ -82,7 +91,7 @@ _NUMBERS = rf"{_NUMBER}(?:\s*(?:,\s*and|,\s*or|,|and|or|read with|r/w|to|/|&|औ
 _SECTIONS = r"(?:(?i:\bsections?|\bsecs?\b\.?|\bu/s\.?)|\b[Ss]s?\.|धारा(?:ओं|एं|एँ)?|कलम)"
 _REFERENCE = re.compile(
     # "BNS Section 302", "BNSS 528", "BNS, 2023 (Section 318)", "BNS की धारा 318"
-    rf"(?:{_code_pattern('b_', _CODES[:-1])})(?:,?\s*(?:1860|1973|2023))?"
+    rf"(?:{_ACT_FIRST})"
     rf"(?:[\s,(]*(?:की|के|का|च्या|चे)?\s*(?:तहत|अंतर्गत|अनुसार)?\s*{_SECTIONS}\s*|\s+)(?P<n1>{_NUMBERS})"
     # "Sections 101 and 103 of the BNS", "Section 482 CrPC", "Section 302"
     rf"|{_SECTIONS}\s*(?P<n2>{_NUMBERS})(?:\s*(?:,|of|under|in)?\s*(?:the\s+)?(?:former |old |new |repealed )*(?:{_code_pattern('a_')}))?"

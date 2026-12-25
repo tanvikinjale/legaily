@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ClipboardList, Loader2, PanelLeft } from "lucide-react";
+import { askChatbot } from "../api/chatbot";
 import { api } from "../api/client";
 import { describeError } from "../api/errors";
 import CaseFile from "./CaseFile";
 import ChatSidebar from "./ChatSidebar";
 import CitedSections from "./CitedSections";
+import Judgments from "./Judgments";
 
 // Shown on the empty transcript. Most people arriving here have a situation,
 // not a legal question, so these are phrased the way they'd say it.
@@ -45,12 +47,14 @@ const QueryPage = () => {
   const [query, setQuery] = useState("");
   // Turns in the shape /chatbot and /api/chats use:
   // {id, role, content, potential_charges, rights, next_steps,
-  // follow_up_question, sections}.
+  // follow_up_question, judgments, searched_for, sections}.
   const [messages, setMessages] = useState([]);
   // What the user has told the bot: {id, kind, text, message_id, order}.
   const [facts, setFacts] = useState([]);
   const [save, setSave] = useState(true);
   const [loading, setLoading] = useState(false);
+  // The words being searched for, while the bot looks up judgments.
+  const [searching, setSearching] = useState("");
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -70,6 +74,8 @@ const QueryPage = () => {
   const failed = useRef(null);
   const transcript = useRef(null);
   const lastMessage = useRef(null);
+  // Where the effect below last left the transcript, and for how many messages.
+  const scrolled = useRef({ count: 0, top: 0 });
 
   const loadChats = useCallback(async () => {
     try {
@@ -128,13 +134,21 @@ const QueryPage = () => {
   };
 
   // Replies can be longer than the screen, so show the start of a new one
-  // rather than its end.
+  // rather than its end. While it is being written that only becomes possible
+  // as it grows, so this runs again each time, unless the reader has scrolled.
   useEffect(() => {
     const box = transcript.current;
-    if (!box || !messages.length) return;
-    const isReply = messages[messages.length - 1].role === "bot";
-    box.scrollTop = isReply ? lastMessage.current.offsetTop - 16 : box.scrollHeight;
-  }, [messages, loading]);
+    const { count, top } = scrolled.current;
+    const moved = messages.length === count && Math.abs(box.scrollTop - top) > 2;
+    if (messages.length && !moved) {
+      const isReply = messages[messages.length - 1].role === "bot";
+      box.scrollTop = isReply ? lastMessage.current.offsetTop - 16 : box.scrollHeight;
+      scrolled.current.top = box.scrollTop;
+    }
+    scrolled.current.count = messages.length;
+  }, [messages]);
+
+  const writing = Boolean(messages[messages.length - 1]?.draft);
 
   const tooLong = query.trim().length > MAX_MESSAGE;
 
@@ -152,39 +166,49 @@ const QueryPage = () => {
     const before = messages;
 
     setLoading(true);
+    setSearching("");
     setError("");
     setNotice("");
     setQuery("");
-    setMessages([...before, { id: messageId, role: "user", content: text }]);
+    const asked = [...before, { id: messageId, role: "user", content: text }];
+    setMessages(asked);
+
+    const asMessage = (reply) => ({
+      role: "bot",
+      content: reply.lawyer_response,
+      potential_charges: reply.potential_charges,
+      rights: reply.rights,
+      next_steps: reply.next_steps,
+      follow_up_question: reply.follow_up_question,
+      judgments: reply.judgments,
+      searched_for: reply.searched_for,
+      sections: reply.sections,
+    });
 
     try {
-      const { data } = await api.post("/chatbot", {
-        user_message: text,
-        message_id: messageId,
-        save,
-        // A saved chat's history is read on the server; an unsaved one
-        // exists only here.
-        ...(save
-          ? { conversation_id: shown.current }
-          : { history: before.slice(-MAX_HISTORY), facts }),
-      });
+      const data = await askChatbot(
+        {
+          user_message: text,
+          message_id: messageId,
+          save,
+          // A saved chat's history is read on the server; an unsaved one
+          // exists only here.
+          ...(save
+            ? { conversation_id: shown.current }
+            : { history: before.slice(-MAX_HISTORY), facts }),
+        },
+        (event) => {
+          if (current !== view.current) return;
+          if (event.type === "searching") setSearching(event.query);
+          else setMessages([...asked, { ...asMessage(event), draft: true }]);
+        }
+      );
       if (save) loadChats();
       setMessagesLeft(data.messages_left);
       if (current !== view.current) return;
 
       failed.current = null;
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "bot",
-          content: data.lawyer_response,
-          potential_charges: data.potential_charges,
-          rights: data.rights,
-          next_steps: data.next_steps,
-          follow_up_question: data.follow_up_question,
-          sections: data.sections,
-        },
-      ]);
+      setMessages([...asked, asMessage(data)]);
       setFacts(data.facts);
       if (save && !data.saved) {
         setNotice(
@@ -263,20 +287,8 @@ const QueryPage = () => {
     />
   );
 
-  // Visual layer uses the Figma "Query Page" language (node 16:68) — centred
-  // title, pill input + gradient Submit, corner glows — adapted to this
-  // component's chat transcript, which the design does not depict.
   return (
-    <div className="relative flex h-[92vh] w-full overflow-hidden bg-white font-poppins">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -left-40 top-10 h-[472px] w-[547px] opacity-50"
-        style={{
-          background:
-            "radial-gradient(closest-side, rgba(255,143,39,0.45), rgba(255,255,255,0) 100%)",
-        }}
-      />
-
+    <div className="relative flex h-[92vh] w-full overflow-hidden bg-surface font-poppins">
       {/* Beside the chat on wide screens, over it on small ones. */}
       <aside
         className={`w-72 shrink-0 border-r border-line bg-surface lg:relative lg:block ${
@@ -303,7 +315,7 @@ const QueryPage = () => {
             <PanelLeft size={18} />
           </button>
           <h1 className="text-center text-[30px] font-bold text-black">
-            Leg<span className="text-brand">ai</span>ly bot
+            Chatbot
           </h1>
           {messages.length > 0 && (
             <button
@@ -318,7 +330,7 @@ const QueryPage = () => {
 
         {/* relative: the scroll effect measures messages from this box. */}
         <div ref={transcript} className="relative flex-grow overflow-y-auto px-6 pb-4">
-          <div className="mx-auto max-w-3xl space-y-4" aria-live="polite">
+          <div className="mx-auto max-w-3xl space-y-4" aria-live="polite" aria-busy={writing}>
             {opening && (
               <p className="flex items-center justify-center gap-2 pt-6 text-[14px] text-ink-muted">
                 <Loader2 className="animate-spin text-brand" size={16} />
@@ -368,7 +380,7 @@ const QueryPage = () => {
                     message.role === "user"
                       ? // Short and conversational — a narrow bubble reads as
                         // a chat message.
-                        "max-w-xs bg-gradient-to-r from-brand-from/80 to-brand-to text-white md:max-w-md"
+                        "max-w-xs bg-brand-dark text-white md:max-w-md"
                       : // The reply is a paragraph plus up to three lists. At
                         // the user bubble's 448px that became a 1000px-tall
                         // ribbon; it gets the full column instead.
@@ -385,16 +397,23 @@ const QueryPage = () => {
                       {message.follow_up_question}
                     </p>
                   )}
+                  <Judgments judgments={message.judgments} searchedFor={message.searched_for} />
                   <CitedSections sections={message.sections} />
+                  {message.draft && (
+                    <p className="flex items-center gap-2 text-[13px] text-ink-muted">
+                      <Loader2 className="animate-spin text-brand" size={14} />
+                      Still writing…
+                    </p>
+                  )}
                 </div>
               </div>
             ))}
 
-            {loading && (
+            {loading && !writing && (
               <div className="flex justify-start">
                 <div className="flex items-center gap-2 rounded-[20px] border border-ink-faint/25 bg-white p-4 text-[14px] text-ink-muted shadow-brand-card">
                   <Loader2 className="animate-spin text-brand" size={16} />
-                  Thinking…
+                  {searching ? `Searching judgments for “${searching}”…` : "Thinking…"}
                 </div>
               </div>
             )}
@@ -426,7 +445,7 @@ const QueryPage = () => {
               }}
             />
             <button
-              className="flex h-[39px] shrink-0 items-center gap-2 rounded-pill bg-gradient-to-r from-brand-from/80 to-brand-to px-8 text-[16px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex h-[39px] shrink-0 items-center gap-2 rounded-pill bg-brand-dark px-8 text-[16px] font-semibold text-white transition-colors hover:bg-[#b8300f] disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => send(query)}
               disabled={loading || opening || tooLong}
             >
@@ -457,7 +476,7 @@ const QueryPage = () => {
               people who may have no lawyer, so the limits of the answer have
               to be on screen, not in a footer somewhere. */}
           <p className="mx-auto mt-3 max-w-3xl text-center text-[12px] text-ink-muted">
-            Legaily bot gives general information about Indian law, not legal
+            The chatbot gives general information about Indian law, not legal
             advice, and can be wrong. For your own case, consult an advocate or
             your District Legal Services Authority (free legal aid, helpline
             15100). In an emergency, call 112.

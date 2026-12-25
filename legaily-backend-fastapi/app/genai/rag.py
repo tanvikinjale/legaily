@@ -30,7 +30,7 @@ import asyncio
 import io
 import json
 import logging
-from typing import Optional, TypeVar
+from typing import Callable, Optional, TypeVar
 
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -170,6 +170,7 @@ async def generate_content(
     response_schema=None,
     truncated_note: str = "",
     feature: str = "other",
+    on_text: Callable[[str], None] | None = None,
 ) -> str:
     """Single LLM call site for this backend. Route any future feature
     through here so provider/model changes stay in one place. Uses
@@ -189,6 +190,9 @@ async def generate_content(
     answer looks complete.
 
     `feature` is the name this call gets in LangSmith (app/core/tracing.py).
+
+    `on_text` is called while the model writes, each time with everything
+    written so far. The return value is the same either way.
     """
     config = None
     if system_instruction or response_schema:
@@ -199,17 +203,35 @@ async def generate_content(
         )
 
     with tracing.gemini_call(feature, settings.gemini_model, contents, system_instruction) as call:
-        response = call.response = await get_client().aio.models.generate_content(
-            model=settings.gemini_model,
-            contents=contents,
-            config=config,
-        )
+        request = {"model": settings.gemini_model, "contents": contents, "config": config}
+        if on_text:
+            response = call.response = await _stream(request, on_text)
+        else:
+            response = call.response = await get_client().aio.models.generate_content(**request)
     text = response.text
     candidates = response.candidates or []
     if truncated_note and candidates and candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
         logger.warning("Model output hit the token limit")
         text = (text or "") + truncated_note
     return text
+
+
+async def _stream(request: dict, on_text: Callable[[str], None]) -> types.GenerateContentResponse:
+    """The whole response, as if it had not been streamed."""
+    text, last, finish = "", None, None
+    async for chunk in await get_client().aio.models.generate_content_stream(**request):
+        last = chunk
+        if chunk.candidates and chunk.candidates[0].finish_reason:
+            finish = chunk.candidates[0].finish_reason
+        if chunk.text:
+            text += chunk.text
+            on_text(text)
+    content = types.Content(role="model", parts=[types.Part(text=text)])
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=content, finish_reason=finish)],
+        # Each chunk's counts include those before it.
+        usage_metadata=last.usage_metadata if last else None,
+    )
 
 
 async def _upload_pdf(pdf_bytes: bytes) -> types.File:

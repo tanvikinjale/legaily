@@ -53,6 +53,16 @@ def test_the_part_of_the_act_not_in_force_is_noted():
         ("BNS, 2023 (Section 318)", [("BNS", "318")]),
         ("BNS की धारा 318 और BNSS के तहत धारा ३५", [("BNS", "318"), ("BNSS", "35")]),
         ("भारतीय न्याय संहिता की धारा 103", [("BNS", "103")]),
+        # Full name with the short one in brackets, as Gemini wrote it.
+        ("भारतीय नागरिक सुरक्षा संहिता, 2023 (BNSS) की धारा 173 के तहत", [("BNSS", "173")]),
+        ("भारतीय न्याय संहिता (BNS) की धारा 318(4)", [("BNS", "318")]),
+        ("Bharatiya Nagarik Suraksha Sanhita (BNSS), 2023, Sections 173 and 175", [("BNSS", "173"), ("BNSS", "175")]),
+        ("BNS (Bharatiya Nyaya Sanhita, 2023) Section 103", [("BNS", "103")]),
+        ("Indian Penal Code, 1860 (IPC) Section 420", [("IPC", "420")]),
+        ("Bharatiya Nyaya Sanhita, 2023 (BNS) (Section 318)", [("BNS", "318")]),
+        ("The Bharatiya Nyaya Sanhita, 2023 (BNS) replaced the IPC.", []),
+        # Another Act in the brackets: not clear whose section it is.
+        ("BNS (IPC) की धारा 302", [("", "302")]),
         ("before 1 July 2024, pay Rs 50,000 within 30 days", []),
     ],
 )
@@ -64,6 +74,11 @@ def test_cited_sections_carry_the_official_text_or_nothing():
     real, missing = statutes.cited("Section 101 of the BNS and Section 528 of the BNS.", "Section 420 IPC")
     assert real.heading == "Murder" and real.text and real.source
     assert (missing.number, missing.heading, missing.text) == ("528", "", "")
+
+
+def test_a_missing_section_is_flagged_when_both_names_are_given():
+    (missing,) = statutes.cited("भारतीय न्याय संहिता, 2023 (BNS) की धारा 420")
+    assert (missing.code, missing.number, missing.heading) == ("BNS", "420", "")
 
 
 def test_the_prompt_has_the_text_of_a_section_the_user_names():

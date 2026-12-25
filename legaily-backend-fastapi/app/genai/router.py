@@ -12,12 +12,14 @@ here needs a thread offload. That used to matter: a blocking PyPDF2 or
 deep-translator call on the event loop took the whole server down during
 live testing. Keep anything new that blocks off the loop.
 """
+import asyncio
+import json
 import logging
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
 from starlette.concurrency import run_in_threadpool
 
@@ -103,8 +105,8 @@ async def suggest_searches(query: QueryModel):
 
 @router.post("/chatbot", response_model=ChatResponse, dependencies=[RateLimitDetail])
 async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)):
-    """General legal guidance. Costs one Gemini call — no Indian Kanoon
-    lookup, so nothing is charged to the prepaid balance.
+    """General legal guidance. Costs one Gemini call, or two and one Indian
+    Kanoon search when the bot decides the question needs judgments.
 
     With `save`, the conversation lives in Firestore (app/chats) and its
     history comes from there, not from the request.
@@ -139,6 +141,7 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         messages, facts = stored["messages"], stored["facts"]
         already = chats.stored_reply(messages, message_id)
         if already:
+            # Always whole, even with `stream`: there is nothing to wait for.
             return ChatResponse(
                 **already.model_dump(),
                 sections=chatbot.cited_sections(chatbot.as_turn(already)),
@@ -159,41 +162,90 @@ async def chat(payload: ChatRequest, user_id: str = Depends(get_current_user_id)
         messages_left = await usage.take(user_id, day)
     except usage.DailyLimitReached as exc:
         raise HTTPException(status_code=429, detail=exc.message) from exc
-    try:
-        role = await role_of(user_id)
-        with tracing.thread(chat_id if payload.save else None):
-            reply, new_facts = await chatbot.answer(text, recent, role, facts, message_id)
-    except Exception as exc:
-        logger.error("Chatbot error: %s: %s", type(exc).__name__, exc)
-        if messages_left is not None:
-            await usage.give_back(user_id, day)
-        busy = outage_message(exc)
-        raise HTTPException(
-            status_code=503 if busy else 502,
-            detail=busy or "The assistant is unavailable right now.",
-        ) from exc
 
-    saved = payload.save and await run_in_threadpool(
-        chats.save_exchange,
-        user_id,
-        chat_id,
-        message_id,
-        text,
-        reply,
-        is_new=is_new,
-        facts_before=facts,
-        facts=new_facts,
-    )
-    return ChatResponse(
-        **reply.model_dump(),
-        sections=chatbot.cited_sections(chatbot.as_turn(reply)),
-        # No id for a new chat that couldn't be stored: there is nothing to continue.
-        conversation_id=chat_id if payload.save and (saved or not is_new) else None,
-        saved=saved,
-        history_trimmed=len(recent) < len(history),
-        messages_left=messages_left,
-        # If storing failed, what the next message will really be answered with.
-        facts=new_facts if saved or not payload.save else facts,
+    async def finish(progress=None) -> ChatResponse:
+        try:
+            role = await role_of(user_id)
+            with tracing.thread(chat_id if payload.save else None):
+                reply, new_facts = await chatbot.answer(
+                    text, recent, role, facts, message_id, progress
+                )
+        except Exception as exc:
+            logger.error("Chatbot error: %s: %s", type(exc).__name__, exc)
+            if messages_left is not None:
+                await usage.give_back(user_id, day)
+            busy = outage_message(exc)
+            raise HTTPException(
+                status_code=503 if busy else 502,
+                detail=busy or "The assistant is unavailable right now.",
+            ) from exc
+
+        saved = payload.save and await run_in_threadpool(
+            chats.save_exchange,
+            user_id,
+            chat_id,
+            message_id,
+            text,
+            reply,
+            is_new=is_new,
+            facts_before=facts,
+            facts=new_facts,
+        )
+        return ChatResponse(
+            **reply.model_dump(),
+            sections=chatbot.cited_sections(chatbot.as_turn(reply)),
+            # No id for a new chat that couldn't be stored: there is nothing to continue.
+            conversation_id=chat_id if payload.save and (saved or not is_new) else None,
+            saved=saved,
+            history_trimmed=len(recent) < len(history),
+            messages_left=messages_left,
+            # If storing failed, what the next message will really be answered with.
+            facts=new_facts if saved or not payload.save else facts,
+        )
+
+    if payload.stream:
+        return chat_stream(finish)
+    return await finish()
+
+
+# asyncio keeps only weak references to tasks.
+_answering: set = set()
+
+
+def chat_stream(finish: Callable[..., Awaitable[ChatResponse]]) -> StreamingResponse:
+    """One JSON object per line: any number of {"type": "draft"} with the reply
+    so far, {"type": "searching"} if judgments are looked up, then one {"type": "reply"} (a ChatResponse) or {"type": "error"}.
+    Errors found before Gemini is asked are ordinary HTTP errors instead."""
+    events: asyncio.Queue = asyncio.Queue()
+
+    async def work() -> None:
+        try:
+            reply = await finish(events.put_nowait)
+            events.put_nowait({"type": "reply", **reply.model_dump()})
+        except HTTPException as exc:
+            events.put_nowait({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Finishing a chatbot reply failed: %s", type(exc).__name__)
+            events.put_nowait({"type": "error", "status": 500, "detail": "Internal server error"})
+
+    # A task of its own, so that if the user closes the page the answer they
+    # used a message on is still finished and saved.
+    task = asyncio.create_task(work())
+    _answering.add(task)
+    task.add_done_callback(_answering.discard)
+
+    async def lines():
+        while True:
+            event = await events.get()
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+            if event["type"] in ("reply", "error"):
+                return
+
+    # The headers ask proxies not to hold the lines back.
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

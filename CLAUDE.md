@@ -26,6 +26,26 @@ React frontend (legaily-frontend)
 
 There is no root-level package.json, workspace config, or CI — each service is developed and run independently, from its own directory.
 
+## Chatbot: where we stopped (2026-12-25)
+
+Delete this section once the list is done. Details of each part are under "Chatbot" in Features.
+
+**Done:** streaming, judgment search as a tool and answer styles, tried with real Gemini on 2026-12-25 through the real `/chatbot` route (four questions, one run each, unsaved chats). Not yet looked at in a browser with real replies. `evals/results/` stays uncommitted.
+
+What the real tests showed:
+- Styles were right for "Hi", "What is an FIR?" and a Hindi problem, and none of them searched. The question asking for judgments did, with general words only, and the reply claimed no holdings.
+- **The wait is before Gemini starts writing**: 11–16 s, then the text finishes within about 2 s, so streaming hides little of it. With judgments the text started after 51 s.
+- The judgment reply was padded (legal aid three times, "your case" to someone who described none) and mixed general knowledge in with what the search showed.
+- Gemini often answered 503 (overloaded). The free tier's 20 daily requests reset around 1:30 pm IST.
+
+**Next, in this order:**
+1. **Shorten the wait**: try a lower thinking setting, and compare answer quality before keeping it.
+2. **Tighten the judgment prompt** (`chatbot._results_prompt`): keep general knowledge apart from the results, and drop the padding.
+3. **Hierarchical chunking for the law library** (agreed, not started): search sub-sections, give the bot the whole section. Split only at sub-sections, provisos and explanations; label each piece with Act, chapter, section and heading; about 5 whole sections per message with a size limit; keep the full heading list. Sections over 1,500 characters split gives about 1,100 pieces, so search in memory, no vector database. One embedding call per message, no extra generation request. Chapters are not in `statutes.json` yet. The embedding free tier is 1,000 a day, so building may take two days. Write search test questions first, some in Hindi, and measure how often the right section is in the top 5.
+4. **More laws** after that: Consumer Protection Act, cheque-bounce sections of the NI Act, RTI Act, Domestic Violence Act; then BSA; then IPC and CrPC. Most have been amended, so they need a current official text, not the original Gazette copy.
+
+**Waiting for the user:** legal review of the test answers (`evals/chatbot_questions.json`), a paid Gemini plan before real users, the Firestore TTL policy for old chats, and a signed-in look at the case file and law panels.
+
 ## Features
 
 - **Document translation** — upload a PDF, get a faithful full translation. Implemented as `/process_pdf/` with `task=translate`, which uses its own instruction (`rag._TRANSLATE_INSTRUCTION`, no simplifying or explaining) and ignores `query`. The default, `task=ask`, answers `query` in plain language. `translation_language` applies to **every** task (a code in `rag.LANGUAGES`; anything else is a 400). **Gemini writes the answer in that language directly** — `deep-translator` is no longer used here: it translated an English answer after the fact and rejects text over 5,000 characters, which whole-document answers routinely exceed. The response still carries both `answer` and `translated_answer` (identical when a language is given), so either reader keeps working.
@@ -46,7 +66,12 @@ There is no root-level package.json, workspace config, or CI — each service is
 
   The response shape was **not invented** — `QueryPage.jsx` already rendered `{lawyer_response, potential_charges[], rights[], next_steps[]}`, so the backend matches that exactly and the transcript rendering needed no changes. Those four fields come from **Gemini's `response_schema` (JSON mode)**, not from parsing prose: a missing section is then a schema violation rather than a silent rendering gap. Verified live — the SDK accepts a pydantic model as the schema.
 
-  **No Indian Kanoon lookup**, deliberately: grounding every message in live case law would cost ₹0.50 a turn and turn a conversation into a bill. Users wanting real citations have Case Search. A chat turn costs one Gemini call and nothing against the prepaid balance.
+  **Judgment search as a tool**: Gemini fills in `case_search` when a question needs judgments (asked for case law, how courts decided, a particular case). The server then searches through `search_cases`, and a second Gemini call answers from the results and picks which to show, by number, so a judgment on the page is always a real result (`Judgments.jsx`). At most one search a message. It costs ₹0.50 and a second Gemini request, so ordinary questions must not trigger it.
+  - Search extracts are short and can be a lawyer's argument (seen live), so the prompt forbids saying what a court held.
+  - The words go to Indian Kanoon: general legal terms only, never the user's details. The page shows the words used. If the second call fails, the results are still shown.
+  - Done with a field in the JSON reply rather than Gemini's function calling, so it works with JSON mode and streaming unchanged.
+
+  **Answer styles**: the model picks `style` (greeting, quick, follow_up, situation, urgent) before writing, which decides the length and whether lists are used. Only the prompt enforces it: code doesn't delete lists, because a wrongly chosen style would then lose next steps.
 
   **Written for the user's role**, like Doc.AI: `chatbot.AUDIENCES` sets the style from the profile role, read server-side. The "Never" rules and the 112 rule sit outside it and apply to everyone; keep them there.
 
@@ -61,11 +86,12 @@ There is no root-level package.json, workspace config, or CI — each service is
   - **Test questions**: `legaily-backend-fastapi/evals/chatbot_questions.json`. The expected answers are drafts until `reviewed_by` is filled in; `basis` says how each was checked. Run them with `python -m scripts.eval_chatbot <name>` (about 80 Gemini calls, resumable; results in `evals/results/`). ⚠️ The free tier allows **20 generation requests a day** for `gemini-3.6-flash` (measured 2026-12-24), shared by the whole app, so a full run needs the paid tier or several days. Run it under a new name after any change to the prompt or context, and compare.
   - **Law library** (`app/genai/statutes.py`, data in `statutes.json`): every section of the BNS (358) and BNSS (531), from the Gazette PDFs by `python -m scripts.build_statutes`, which checks their hashes. `section()` looks one up; `mentions()` finds the sections a text refers to. **As enacted in December 2023, with no later or state amendments**, so never present it as the current law without saying so. BNS 106(2) was held back from commencement (`NOTES`). Sections of other Acts are "not checked", never "wrong".
     - **Before answering**, `as_prompt()` gives the bot the text of sections named in the user's message or the last reply (at most 24,000 characters). For an IPC or CrPC number it gives what the new code uses that number for. Same Gemini call.
-    - **After answering**, `cited()` looks up the BNS/BNSS sections in the reply, and `CitedSections.jsx` shows them, with a warning for a number the Act doesn't have. Worked out on every read, never stored. It finds "Section 318 of the BNS", "BNS की धारा 318" and, in any language, "BNS 318"; the prompt tells the bot to write references in one of those ways.
+    - **After answering**, `cited()` looks up the BNS/BNSS sections in the reply, and `CitedSections.jsx` shows them, with a warning for a number the Act doesn't have. Worked out on every read, never stored. It finds "Section 318 of the BNS", "BNS की धारा 318" and, in any language, "BNS 318", also with the Act's other name in brackets ("... संहिता, 2023 (BNSS) की धारा 173"); it misses an Act named earlier in the sentence ("In the BNS, murder is under Section 103"). The prompt tells the bot to write references in one of those ways.
     - **Every heading is in the system instruction** (`headings()`, about 11,000 tokens a message), so the bot picks numbers from the official list. It comes first and never changes, so Gemini can cache it.
     - A real but wrong number still gets no warning; the heading beside it is how a reader can tell. For a section the bot picks by itself it has the heading, not the text, so conditions and exceptions can be missing (it left one out of BNSS 479 on 2026-12-25).
   - **Daily limit per user** (`app/chats/usage.py`): `CHATBOT_DAILY_MESSAGES`, default 10, `-1` disables, resets at midnight India time. The count is in Firestore `chat_usage/{userId}` (date and count only), taken in a transaction before the Gemini call and given back if no answer came. Unsaved chats count too; a resent message that was already answered doesn't. If Firestore can't be reached the message goes through. The refusal is a 429 that carries 112, 14416 and 15100, because it replaces an answer someone may urgently need: keep them. Chatbot only; Doc.AI, explanations and search suggestions use the same Gemini quota without a per-user limit.
-  - **Next phases**: legal review of the test questions; then streaming.
+  - **Streaming**: with `stream: true` (what `src/api/chatbot.js` sends) the reply comes as lines of JSON: `draft`s with the reply so far, `searching` if judgments are looked up, then one `reply` or `error`. Refusals (400, 404, 429) are still ordinary HTTP errors, and an already answered message comes back whole. Drafts are read from half-written JSON (`chatbot._draft`) and never carry facts or cited sections, which are only checked at the end. The work runs in its own task, so closing the page doesn't lose the answer. The page keeps the start of the reply in view unless the reader scrolls.
+  - **Next phases**: legal review of the test questions.
 
   **Safety posture — don't loosen without thinking about who's reading.** The system prompt forbids inventing section numbers, claiming to be a lawyer, and promising outcomes; it points at real help (DLSA, NLSA helpline 15100, 112 for emergencies). Someone who may hurt themselves gets Tele-MANAS (14416) and no legal lists. The UI carries a matching always-visible disclaimer. Same reasoning as the judgment explainer's.
 - **Indian case search** — `POST /ask`, backed by the **live Indian Kanoon API** (`app/genai/kanoon.py`) with the local dataset as an automatic fallback. This replaced the previous local-only search; anything claiming `/ask` is "not a live external API integration" is out of date.
@@ -141,7 +167,7 @@ There is no root-level package.json, workspace config, or CI — each service is
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
 **What's true:**
-- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (402 tests, `pytest tests/`).
+- Every route that used to live in `legaily-backend-node` (auth, PDF upload/access, draft templates/convert/save) and in the original top-level `main.py` (`/ask`, `/process_pdf/`) lives in `app/`, with unit tests for all of it (426 tests, `pytest tests/`).
 - **`legaily-backend-node/` and the original `legaily-backend-fastapi/main.py` are both deleted.** `app/` fully replaced them. `main.py` had already become unrunnable — it imported `sentence_transformers`, `nltk` and `faiss`, all removed from `requirements.txt` in the efficiency pass.
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
@@ -244,7 +270,7 @@ Endpoint status:
 | POST | `/ask/suggest` | ✅ New, tested | Up to 3 legal search terms for a problem described in everyday words, any language (`app/genai/search_terms.py`). One Gemini call, **no** Indian Kanoon call: the user picks one before anything is searched |
 | GET/PUT | `/api/profile` | ✅ New, tested | Display name + self-declared role, Firestore `profiles/{userId}`. A **single document** per user — correct here, unlike the list-shaped features. `GET /api/profile/roles` serves the allowed values so the dropdown and the server validation can't drift. ⚠️ The role is **descriptive, not an authorisation claim** |
 | GET/POST, PATCH/DELETE | `/api/cases/saved`, `/api/cases/saved/{case_id}` | ✅ New, tested | Per-user saved cases with a private note, Firestore `saved_cases/{userId}/cases/{case_id}`, newest first. Saving uses `create()`, not `set()`, so saving again never wipes the note. `source` is worked out from the id (Indian Kanoon ids are numeric, offline ones are neutral citations like "2024 INSC 1055"), and `GET /api/cases/{tid}` refuses non-numeric ids without paying for a lookup. Not rate limited: costs nothing. Frontend: `src/api/useSavedCases.js` + `SavedCaseControls.jsx`, shared by the search and judgment pages |
-| POST | `/chatbot` | ✅ **New — was dead from day one** | General Indian-law Q&A via Gemini JSON mode. Saves to and reads history from `app/chats` with `save: true`; otherwise takes `history`. Messages up to 8,000 characters. 503 with a readable message on a Gemini outage. Rate limited; no Indian Kanoon call, so no prepaid spend. 502 on a malformed model response |
+| POST | `/chatbot` | ✅ **New — was dead from day one** | General Indian-law Q&A via Gemini JSON mode. Saves to and reads history from `app/chats` with `save: true`; otherwise takes `history`. Messages up to 8,000 characters. 503 with a readable message on a Gemini outage. Rate limited; one Indian Kanoon search (₹0.50) and a second Gemini call only when the bot asks for judgments. 502 on a malformed model response |
 | GET/DELETE, PATCH/DELETE | `/api/chats`, `/api/chats/{chat_id}`, `/api/chats/{chat_id}/facts/{fact_id}` | ✅ New, tested | List (without messages), open, delete one, delete all; correct or delete a case file fact. Messages are only ever added by `/chatbot`. Not rate limited: costs nothing |
 | POST | `/process_pdf/` | ✅ Migrated, tested, **rewritten twice** | Sends the **whole PDF** to Gemini (inline ≤18MB, Files API up to 40MB) instead of answering from top-4 retrieved chunks. Answers in `translation_language` directly. Rate limited; 400 non-PDF / unknown language, 413 >40MB, 422 unreadable PDF (see Features) |
 
