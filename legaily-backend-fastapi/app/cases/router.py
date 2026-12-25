@@ -10,15 +10,18 @@ Route order matters: /saved is declared before /{tid} so that a GET for
 """
 from typing import List
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends
 
+from app.auth.dependencies import get_current_user_id
 from app.cases import service
 from app.core.guards import RateLimitError
+from app.profile.service import role_of
 from app.cases.schemas import (
     CaseDetail,
     ExplainRequest,
     ExplainResponse,
     MessageResponse,
+    NoteRequest,
     SaveCaseRequest,
     SavedCase,
 )
@@ -26,21 +29,28 @@ from app.cases.schemas import (
 router = APIRouter()
 
 
+# Plain `def`, not async: the Firestore client blocks, so FastAPI runs these in
+# a thread instead of holding up every other request.
 @router.get("/saved", response_model=List[SavedCase])
-async def list_saved(userId: str = Query("")):
-    return service.list_saved_cases(userId)
+def list_saved(user_id: str = Depends(get_current_user_id)):
+    return service.list_saved_cases(user_id)
 
 
 @router.post("/saved", response_model=MessageResponse)
-async def save(payload: SaveCaseRequest):
-    case = payload.model_dump(exclude={"userId"})
-    service.save_case(payload.userId, case)
+def save(payload: SaveCaseRequest, user_id: str = Depends(get_current_user_id)):
+    service.save_case(user_id, payload.model_dump())
     return {"message": "Case saved successfully"}
 
 
+@router.patch("/saved/{case_id}", response_model=MessageResponse)
+def set_note(case_id: str, payload: NoteRequest, user_id: str = Depends(get_current_user_id)):
+    service.set_saved_case_note(user_id, case_id, payload.note)
+    return {"message": "Note saved successfully"}
+
+
 @router.delete("/saved/{case_id}", response_model=MessageResponse)
-async def delete_saved(case_id: str, userId: str = Query("")):
-    service.delete_saved_case(userId, case_id)
+def delete_saved(case_id: str, user_id: str = Depends(get_current_user_id)):
+    service.delete_saved_case(user_id, case_id)
     return {"message": "Case removed successfully"}
 
 
@@ -52,5 +62,9 @@ async def get_case(tid: str):
 
 
 @router.post("/{tid}/explain", response_model=ExplainResponse, dependencies=[RateLimitError])
-async def explain(tid: str, payload: ExplainRequest = ExplainRequest()):
-    return await service.explain_case(tid, payload.translation_language)
+async def explain(
+    tid: str,
+    payload: ExplainRequest = ExplainRequest(),
+    user_id: str = Depends(get_current_user_id),
+):
+    return await service.explain_case(tid, payload.translation_language, await role_of(user_id))

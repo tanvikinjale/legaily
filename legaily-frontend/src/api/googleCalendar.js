@@ -29,8 +29,11 @@ const API = "https://www.googleapis.com/calendar/v3";
 // Remembers that the user connected before, so a silent token refresh can be
 // attempted on load. The TOKEN itself is deliberately NOT persisted — a
 // bearer token in localStorage is readable by any injected script.
-const CONNECTED_KEY = "legaily.googleCalendarConnected";
+// Kept per Legaily account: two people sharing a browser must not end up in
+// each other's Google Calendar.
+const connectedKey = () => `legaily.googleCalendarConnected.${owner}`;
 
+let owner = ""; // the Legaily user id the connection belongs to
 let accessToken = null;
 let expiresAt = 0;
 let tokenClient = null;
@@ -38,8 +41,18 @@ let gisPromise = null;
 
 export const isConfigured = () => Boolean(CLIENT_ID);
 
-export const wasConnected = () =>
-  localStorage.getItem(CONNECTED_KEY) === "1";
+/** Say who is signed in to Legaily. Drops someone else's connection. */
+export const setAccount = (userId) => {
+  if (userId === owner) return;
+  owner = userId;
+  accessToken = null;
+  expiresAt = 0;
+};
+
+export const wasConnected = () => localStorage.getItem(connectedKey()) === "1";
+
+/** How long the connection still lasts, in milliseconds. */
+export const timeLeft = () => Math.max(0, expiresAt - Date.now());
 
 export const isConnected = () => Boolean(accessToken) && Date.now() < expiresAt;
 
@@ -88,6 +101,7 @@ export async function connect({ silent = false } = {}) {
   }
 
   const client = await getTokenClient();
+  const askedFor = owner;
 
   return new Promise((resolve, reject) => {
     client.callback = (response) => {
@@ -95,11 +109,15 @@ export async function connect({ silent = false } = {}) {
         reject(new Error(response.error_description || response.error));
         return;
       }
+      if (askedFor !== owner) {
+        reject(new Error("You signed in to another account."));
+        return;
+      }
       accessToken = response.access_token;
       // expires_in is seconds; refresh a minute early so a request never
       // starts with a token that dies mid-flight.
       expiresAt = Date.now() + (response.expires_in - 60) * 1000;
-      localStorage.setItem(CONNECTED_KEY, "1");
+      localStorage.setItem(connectedKey(), "1");
       resolve(true);
     };
     client.error_callback = (err) => reject(new Error(err?.type || "Sign-in cancelled."));
@@ -114,7 +132,7 @@ export function disconnect() {
   }
   accessToken = null;
   expiresAt = 0;
-  localStorage.removeItem(CONNECTED_KEY);
+  localStorage.removeItem(connectedKey());
 }
 
 async function request(path, options = {}) {
@@ -122,14 +140,22 @@ async function request(path, options = {}) {
     throw new Error("Not connected to Google Calendar.");
   }
 
+  // Don't wait for ever on a bad connection.
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 15000);
   const response = await fetch(`${API}${path}`, {
     ...options,
+    signal: stop.signal,
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
-  });
+  })
+    .catch(() => {
+      throw new Error("Could not reach Google.");
+    })
+    .finally(() => clearTimeout(timer));
 
   if (response.status === 401) {
     // Token rejected — drop it so the UI shows "connect" again rather than
@@ -141,17 +167,24 @@ async function request(path, options = {}) {
 
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
+    const error = new Error(
       detail?.error?.message || `Google Calendar error (${response.status}).`
     );
+    error.status = response.status;
+    throw error;
   }
 
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
-/** Upcoming events from the user's primary calendar. */
-export async function listEvents({ days = 60, maxResults = 100 } = {}) {
+// "2026-12-28" alone would be read as midnight in London, not here.
+const toDate = (value) =>
+  new Date(value?.dateTime || `${value?.date}T00:00:00`);
+
+/** Events from the user's primary calendar, from the start of today. */
+export async function listEvents({ days = 60, maxResults = 250 } = {}) {
   const timeMin = new Date();
+  timeMin.setHours(0, 0, 0, 0);
   const timeMax = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
   const params = new URLSearchParams({
@@ -167,35 +200,93 @@ export async function listEvents({ days = 60, maxResults = 100 } = {}) {
     id: item.id,
     title: item.summary || "(no title)",
     // All-day events carry `date` instead of `dateTime`.
-    start: new Date(item.start?.dateTime || item.start?.date),
-    end: new Date(item.end?.dateTime || item.end?.date),
+    start: toDate(item.start),
+    end: toDate(item.end),
     allDay: Boolean(item.start?.date && !item.start?.dateTime),
     htmlLink: item.htmlLink,
     source: "google",
   }));
 }
 
-/** Create an event. Returns the Google event id so the caller can avoid
- *  creating it twice. */
-export async function createEvent({ title, description, start, end }) {
+const dayAfter = (date) => {
+  const next = new Date(`${date}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+};
+
+const hourAfter = (date, time) => {
+  const [hour, minute] = time.split(":").map(Number);
+  return hour === 23
+    ? { date: dayAfter(date), time: `00:${String(minute).padStart(2, "0")}` }
+    : { date, time: `${String(hour + 1).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
+};
+
+/**
+ * Create or update the event for a hearing. Returns its Google id.
+ *
+ * A new event gets the hearing's own id, so sending the same hearing twice
+ * can't create it twice. A hearing with no time becomes an all-day event.
+ */
+export async function saveEvent({ hearingId, eventId, title, description, date, time }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // The unused kind of date is null, so an update can switch between them.
+  const at = (day, clock) =>
+    time
+      ? { dateTime: `${day}T${clock}:00`, timeZone, date: null }
+      : { date: day, dateTime: null, timeZone: null };
+  const end = time ? hourAfter(date, time) : { date: dayAfter(date) };
 
-  const data = await request("/calendars/primary/events", {
-    method: "POST",
-    body: JSON.stringify({
-      summary: title,
-      description,
-      start: { dateTime: start.toISOString(), timeZone },
-      end: { dateTime: end.toISOString(), timeZone },
-      reminders: {
-        useDefault: false,
-        overrides: [
-          { method: "popup", minutes: 24 * 60 },
-          { method: "popup", minutes: 60 },
-        ],
-      },
-    }),
-  });
+  const event = {
+    summary: title,
+    description,
+    status: "confirmed", // brings back one that was deleted in Google
+    start: at(date, time),
+    end: at(end.date, end.time),
+    reminders: {
+      useDefault: false,
+      overrides: time
+        ? [
+            { method: "popup", minutes: 24 * 60 },
+            { method: "popup", minutes: 60 },
+          ]
+        : [{ method: "popup", minutes: 6 * 60 }], // 6 pm the day before
+    },
+  };
+  const update = (id) =>
+    request(`/calendars/primary/events/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(event),
+    });
 
-  return { id: data.id, htmlLink: data.htmlLink };
+  if (eventId) {
+    try {
+      return (await update(eventId)).id;
+    } catch (err) {
+      // Gone, or in a different Google account: make a new one.
+      if (err.status !== 404 && err.status !== 410) throw err;
+    }
+  }
+  try {
+    const created = await request("/calendars/primary/events", {
+      method: "POST",
+      // A new event has nothing to clear.
+      body: JSON.stringify({ ...event, id: hearingId }, (_, value) =>
+        value === null ? undefined : value
+      ),
+    });
+    return created.id;
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    return (await update(hearingId)).id;
+  }
+}
+
+export async function deleteEvent(eventId) {
+  try {
+    await request(`/calendars/primary/events/${encodeURIComponent(eventId)}`, {
+      method: "DELETE",
+    });
+  } catch (err) {
+    if (err.status !== 404 && err.status !== 410) throw err; // already gone
+  }
 }

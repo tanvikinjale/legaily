@@ -9,23 +9,25 @@ migration/node-backend-inventory.md and the note in app/drafts/router.py).
 import io
 import logging
 import re
+import threading
 import time
-from datetime import timedelta
 from pathlib import Path
-from typing import List, Tuple
+from datetime import datetime, timezone
+from typing import List, Optional, Tuple
 from xml.sax.saxutils import escape
 
-import requests
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from reportlab.lib.enums import TA_CENTER
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from google.cloud import firestore
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph as PdfParagraph
-from reportlab.platypus import SimpleDocTemplate
+from reportlab.platypus import SimpleDocTemplate, Table
 
 from app.core.errors import ApiError
 from app.core.firebase import get_bucket, get_firestore_client
+from app.drafts import pdf_fonts
 from app.drafts.templates import COMMON_TEMPLATES
 
 logger = logging.getLogger(__name__)
@@ -45,32 +47,42 @@ class ConvertFileError(Exception):
 
 # --- templates ----------------------------------------------------------
 
+TEMPLATE_PREFIX = "templates/"
+
+
 def list_templates() -> List[dict]:
     try:
-        blobs = get_bucket().list_blobs(prefix="templates/")
+        blobs = get_bucket().list_blobs(prefix=TEMPLATE_PREFIX)
         result = []
         for blob in blobs:
             if blob.name.endswith("/"):
                 continue  # skip folder-placeholder objects
             # path.basename(name, path.extname(name)) in Node == Path.stem here
             name = Path(blob.name).stem
-            url = blob.generate_signed_url(expiration=timedelta(hours=1), method="GET")
-            result.append({"name": name, "url": url})
+            result.append({"name": name, "file": blob.name[len(TEMPLATE_PREFIX):]})
         return result
     except Exception as exc:
         raise ApiError(500, "Error fetching template names") from exc
 
 
-def fetch_template(url: str) -> str:
-    # Deliberately fetches whatever `url` is given, same as Node's
-    # axios.get(url) — this open-fetch pattern is flagged, not fixed, in
-    # migration/plan.md's "Decisions needed from you" §4.
+def fetch_template(file: str) -> str:
+    """Read one file from the bucket's templates/ folder.
+
+    Takes a file name, never a URL: this used to GET whatever URL the caller
+    supplied, which let anyone use the server to reach internal addresses.
+    """
+    if not file:
+        raise ApiError(400, "Template file is required")
     try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        return response.text
+        # Object names are literal in Cloud Storage, so "../" cannot climb
+        # out of the prefix.
+        blob = get_bucket().get_blob(f"{TEMPLATE_PREFIX}{file}")
+        content = None if blob is None else blob.download_as_bytes()
     except Exception as exc:
         raise ApiError(500, "Error fetching template content") from exc
+    if content is None:
+        raise ApiError(404, "Template not found")
+    return content.decode("utf-8", errors="replace")
 
 
 # --- convertFile ----------------------------------------------------------
@@ -89,97 +101,85 @@ def _clean_content(content: str) -> str:
     return content.strip()
 
 
+# "______" is a blank to fill in and "=====" a ruled line, so three or more in
+# a row are text, not markers.
+_MARKERS = re.compile(r"_{3,}|={3,}|\*\*|__|==")
+
+
 def _parse_formatted_content(content: str) -> List[dict]:
-    """Character-by-character scan for **bold**, __underline__ and ==centre
-    markers, line by line. Only used for the docx branch — the pdf branch
-    never parsed markup in Node either.
+    """Read **bold**, __underline__ and ==centre markers, line by line, for
+    both exports. Bold and underline can be combined.
 
-    Ported from draftController.js's parseFormattedContent, with ONE
-    deliberate divergence: the `==` handling is fixed. The original had two
-    linked bugs that made a closed pair useless —
-
-      1. it reset the text buffer without flushing it, so the enclosed text
-         was silently deleted (the ** and __ branches flush first; `==` did
-         not), and
-      2. it decided alignment from the toggle's state at end of line, so a
-         closed pair flipped back to False and the paragraph came out
-         left-aligned as well as empty.
-
-    Net effect: `==TITLE==` produced a centred blank line. That was carried
-    forward verbatim during the migration to match Node, and preserved
-    afterwards on purpose — but a formatter that quietly deletes text from
-    legal documents is not a behaviour worth keeping bug-compatible, so it
-    now flushes like the other markers and treats "this line had a centre
-    marker" as the alignment signal.
-
-    Both spellings therefore behave the same now:
-        ==TITLE==   -> centred, text kept   (previously: centred, text lost)
-        ==TITLE     -> centred, text kept   (unchanged)
-    The open-only form is what the bundled templates use, and it renders
-    identically before and after this fix.
+    A line is centred if it has a centre marker anywhere, so ==TITLE and
+    ==TITLE== are the same. (The Node original deleted the text inside a
+    closed pair; see CLAUDE.md.)
     """
     paragraphs = []
     for line in content.split("\n"):
         runs: List[dict] = []
-        is_bold = False
-        is_underline = False
-        # Alignment is a paragraph property, so what matters is whether the
-        # line carried a centre marker at all — not whether the author
-        # happened to close the pair.
-        saw_center_marker = False
-        current_text = ""
-        i = 0
-        n = len(line)
-        while i < n:
-            if line[i] == "*" and i + 1 < n and line[i + 1] == "*":
-                if is_bold:
-                    runs.append({"text": current_text, "bold": True})
-                    is_bold = False
-                else:
-                    if current_text:
-                        runs.append({"text": current_text})
-                    is_bold = True
-                current_text = ""
-                i += 2
-                continue
-            if line[i] == "_" and i + 1 < n and line[i + 1] == "_":
-                if is_underline:
-                    runs.append({"text": current_text, "underline": True})
-                    is_underline = False
-                else:
-                    if current_text:
-                        runs.append({"text": current_text})
-                    is_underline = True
-                current_text = ""
-                i += 2
-                continue
-            if line[i] == "=" and i + 1 < n and line[i + 1] == "=":
-                # Flush before toggling, exactly as ** and __ do. Skipping
-                # this is what used to delete the enclosed text.
-                if current_text:
-                    run = {"text": current_text}
-                    if is_bold:
-                        run["bold"] = True
-                    if is_underline:
-                        run["underline"] = True
-                    runs.append(run)
-                saw_center_marker = True
-                current_text = ""
-                i += 2
-                continue
-            current_text += line[i]
-            i += 1
+        style = {"bold": False, "underline": False}
+        centred = False
 
-        if current_text:
-            run = {"text": current_text}
-            if is_bold:
-                run["bold"] = True
-            if is_underline:
-                run["underline"] = True
-            runs.append(run)
+        def add(text: str) -> None:
+            if not text:
+                return
+            marks = {name: True for name, on in style.items() if on}
+            if runs and {k: v for k, v in runs[-1].items() if k != "text"} == marks:
+                runs[-1]["text"] += text
+            else:
+                runs.append({"text": text, **marks})
 
-        paragraphs.append({"runs": runs, "alignment": "center" if saw_center_marker else "left"})
+        position = 0
+        for match in _MARKERS.finditer(line):
+            add(line[position : match.start()])
+            position = match.end()
+            marker = match.group()
+            if marker == "**":
+                style["bold"] = not style["bold"]
+            elif marker == "__":
+                style["underline"] = not style["underline"]
+            elif marker == "==":
+                centred = True
+            else:
+                add(marker)
+        add(line[position:])
+
+        paragraphs.append({"runs": runs, "alignment": "center" if centred else "left"})
     return paragraphs
+
+
+# Templates push signatures and "... Petitioner" to the right with a long run
+# of spaces. That only lines up in the editor's fixed-width font, so the
+# exports put what follows the gap at the right margin instead. A gap at the
+# start of a line must be longer, so an ordinary indent stays an indent.
+# The editor shows the same: keep legaily-frontend/src/api/draftMarkup.js in step.
+_GAP = re.compile(r"(?:^ {20,}|(?<=\S) {8,})(?=\S)")
+_MAX_RIGHT_CHARS = 60
+
+
+def _slice_runs(runs: List[dict], start: int, end: int) -> List[dict]:
+    result = []
+    offset = 0
+    for run in runs:
+        text = run["text"][max(0, start - offset) : max(0, end - offset)]
+        offset += len(run["text"])
+        if text:
+            result.append({**run, "text": text})
+    return result
+
+
+def _split_at_gap(paragraph: dict) -> Tuple[List[dict], Optional[List[dict]]]:
+    """(left runs, right runs), or (all runs, None) if there is no gap."""
+    runs = paragraph["runs"]
+    text = "".join(run["text"] for run in runs)
+    gaps = list(_GAP.finditer(text))
+    if paragraph["alignment"] == "center" or not gaps:
+        return runs, None
+    gap = gaps[0] if gaps[0].start() == 0 else gaps[-1]
+    # Only for the end of a line: a right-aligned line can be any length.
+    if gap.start() and len(text) - gap.end() > _MAX_RIGHT_CHARS:
+        return runs, None
+    return _slice_runs(runs, 0, gap.start()), _slice_runs(runs, gap.end(), len(text))
 
 
 def _runs_to_pdf_markup(runs: List[dict]) -> str:
@@ -190,40 +190,76 @@ def _runs_to_pdf_markup(runs: List[dict]) -> str:
     """
     parts = []
     for run in runs:
-        text = escape(run["text"])
-        if run.get("bold"):
-            text = f"<b>{text}</b>"
+        # ReportLab shrinks repeated spaces to one unless they can't break.
+        spaced = re.sub(r" {2,}", lambda m: "\u00a0" * (len(m.group()) - 1) + " ", run["text"])
+        text = ""
+        for font, piece in pdf_fonts.split_by_font(spaced)[0]:
+            piece = escape(piece)
+            if run.get("bold"):
+                piece = f"<b>{piece}</b>"
+            # Outside <b>, because naming a font switches bold off.
+            text += f'<font name="{font}">{piece}</font>' if font else piece
         if run.get("underline"):
             text = f"<u>{text}</u>"
         parts.append(text)
     return "".join(parts)
 
 
-def _build_pdf(content: str) -> bytes:
-    """PDF export, now honouring the same **bold** / __underline__ / ==centre
-    markup the DOCX branch does.
+# Fonts are shared between exports, and shaping adds letters to them.
+_pdf_lock = threading.Lock()
 
-    This is a deliberate divergence from Node, where the PDF branch ignored
-    markup entirely and printed the raw asterisks and equals signs into the
-    document. Users reasonably expect the two export buttons to produce the
-    same-looking document from the same source, and a legal draft with
-    literal `**` all over it is not a usable output.
-    """
-    clean = _clean_content(content)
+
+def _build_pdf(content: str) -> bytes:
+    """PDF export, with the same markup and layout as the DOCX one."""
+    with _pdf_lock:
+        return _render_pdf(content)
+
+
+def _render_pdf(content: str) -> bytes:
+    clean = pdf_fonts.INVISIBLE.sub("", _clean_content(content)).replace("\t", " " * 4)
+    missing = pdf_fonts.split_by_font(clean.replace("\n", " "))[1]
+    if missing:
+        # Better than a legal document with black boxes in it.
+        shown = " ".join(dict.fromkeys(missing[:5]))
+        raise ConvertFileError(
+            422,
+            f"the PDF can't show some characters in this draft ({shown}). "
+            "Download it as a Word file instead.",
+        )
+
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=letter)
+    # SimpleDocTemplate's frame has 6pt of padding on each side.
+    width = doc.width - 12
 
-    base = ParagraphStyle(name="Body", fontName="Times-Roman", fontSize=12, leading=14)
+    base = ParagraphStyle(name="Body", fontName="Times-Roman", fontSize=12, leading=16, shaping=1)
     centred = ParagraphStyle(name="BodyCentred", parent=base, alignment=TA_CENTER)
+    right = ParagraphStyle(name="BodyRight", parent=base, alignment=TA_RIGHT)
 
     story = []
     for paragraph in _parse_formatted_content(clean):
-        markup = _runs_to_pdf_markup(paragraph["runs"])
-        # Blank lines still need a paragraph or the spacing collapses.
+        left_runs, right_runs = _split_at_gap(paragraph)
+        markup = _runs_to_pdf_markup(left_runs)
+        if right_runs is None:
+            # Blank lines still need a paragraph or the spacing collapses.
+            style = centred if paragraph["alignment"] == "center" else base
+            story.append(PdfParagraph(markup if markup.strip() else "&nbsp;", style))
+            continue
+        right_paragraph = PdfParagraph(_runs_to_pdf_markup(right_runs), right)
+        if not left_runs:
+            story.append(right_paragraph)
+            continue
         story.append(
-            PdfParagraph(
-                markup if markup.strip() else "&nbsp;",
-                centred if paragraph["alignment"] == "center" else base,
+            Table(
+                [[PdfParagraph(markup, base), right_paragraph]],
+                colWidths=[width * 0.6, width * 0.4],
+                style=[
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ],
             )
         )
 
@@ -232,17 +268,30 @@ def _build_pdf(content: str) -> bytes:
 
 
 def _build_docx(content: str) -> bytes:
-    paragraphs = _parse_formatted_content(content)
     document = Document()
-    for para in paragraphs:
+    section = document.sections[0]
+    text_width = section.page_width - section.left_margin - section.right_margin
+
+    for para in _parse_formatted_content(content):
+        left_runs, right_runs = _split_at_gap(para)
         paragraph = document.add_paragraph()
         paragraph.alignment = (
             WD_ALIGN_PARAGRAPH.CENTER if para["alignment"] == "center" else WD_ALIGN_PARAGRAPH.LEFT
         )
-        for run_spec in para["runs"]:
+        runs = left_runs
+        if right_runs is not None:
+            if left_runs:
+                paragraph.paragraph_format.tab_stops.add_tab_stop(text_width, WD_TAB_ALIGNMENT.RIGHT)
+                runs = left_runs + [{"text": "\t"}] + right_runs
+            else:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                runs = right_runs
+        for run_spec in runs:
             run = paragraph.add_run(run_spec["text"])
             if run_spec.get("bold"):
                 run.bold = True
+                # Word keeps a separate bold switch for Indian scripts.
+                run.font.cs_bold = True
             if run_spec.get("underline"):
                 run.underline = True
     buffer = io.BytesIO()
@@ -258,6 +307,8 @@ def convert_file(content: str, file_type: str, file_name: str) -> Tuple[bytes, s
     if file_type == "pdf":
         try:
             data = _build_pdf(content)
+        except ConvertFileError:
+            raise
         except Exception as exc:
             raise ConvertFileError(500, f"Error converting file: {exc}") from exc
         return data, "application/pdf", f"{file_name}.pdf"
@@ -276,7 +327,7 @@ def convert_file(content: str, file_type: str, file_name: str) -> Tuple[bytes, s
     raise ConvertFileError(400, "Unsupported file type.")
 
 
-# --- saveDraft ----------------------------------------------------------
+# --- common templates -----------------------------------------------------
 
 COMMON_TEMPLATES_COLLECTION = "common_templates"
 
@@ -327,13 +378,10 @@ def list_common_templates() -> List[dict]:
 # --- user templates -------------------------------------------------------
 #
 # Stored per user at draft_templates/{userId}/templates/{id} — a
-# subcollection, deliberately not the `document(user_id).set({...})` shape
-# save_draft() uses below, which overwrites the user's whole document each
-# time and therefore can only ever hold one thing.
+# subcollection, so a user can have any number of them.
 #
-# CAVEAT: user_id comes from the frontend's localStorage and is not verified,
-# so any caller can read or write any user's templates. Same posture as
-# saved cases and /api/pdf/* — not a new hole, but a real one.
+# user_id is the verified uid from the caller's Firebase ID token — see
+# get_current_user_id in app/auth/dependencies.py.
 
 
 def _templates_collection(user_id: str):
@@ -381,9 +429,8 @@ def docx_to_markup(data: bytes) -> str:
 
     The inverse of the DOCX export: bold/underline runs become **/__ and a
     centred paragraph becomes ==...==. The closed form is used deliberately
-    — it is the natural way to express "this line is centred", and it is
-    only safe to emit because the parser bug that deleted the enclosed text
-    has been fixed (see _parse_formatted_content).
+    — it is the natural way to express "this line is centred". Text at the
+    right margin becomes a long gap, which the exports turn back.
 
     Limitation, stated rather than hidden: only body paragraphs are read.
     Tables, headers, footers, images and footnotes are dropped, because the
@@ -397,23 +444,34 @@ def docx_to_markup(data: bytes) -> str:
 
     lines = []
     for paragraph in document.paragraphs:
+        alignment = paragraph.alignment
+        has_right_tab = any(
+            stop.alignment == WD_TAB_ALIGNMENT.RIGHT for stop in paragraph.paragraph_format.tab_stops
+        )
         parts = []
+        bold = underline = False
         for run in paragraph.runs:
             if not run.text:
                 continue
-            text = run.text
-            if run.bold:
-                text = f"**{text}**"
-            if run.underline:
-                text = f"__{text}__"
-            parts.append(text)
+            # Write a marker only where the formatting changes. Wrapping each
+            # run would put "____" between neighbours, which reads as a blank.
+            if bool(run.bold) != bold:
+                bold = not bold
+                parts.append("**")
+            if bool(run.underline) != underline:
+                underline = not underline
+                parts.append("__")
+            parts.append(run.text.replace("\t", " " * (40 if has_right_tab else 4)))
+        parts.append(("**" if bold else "") + ("__" if underline else ""))
 
         line = "".join(parts).rstrip()
-        if line and paragraph.alignment is not None and "CENTER" in str(paragraph.alignment):
+        if line and alignment == WD_ALIGN_PARAGRAPH.CENTER:
             line = f"=={line}=="
+        elif line and alignment == WD_ALIGN_PARAGRAPH.RIGHT:
+            line = " " * 40 + line
         lines.append(line)
 
-    return "\n".join(lines).strip()
+    return "\n".join(lines).strip("\n")
 
 
 def import_user_template(user_id: str, filename: str, data: bytes, name: str = "") -> dict:
@@ -457,14 +515,114 @@ def delete_user_template(user_id: str, template_id: str) -> None:
         raise ApiError(500, "Error deleting template") from exc
 
 
-def save_draft(user_id: str, document_content: str) -> None:
-    """Node's saveDraft is a no-op stub today — this activates the
-    validation + Firestore write its controller had written but commented
-    out (see migration/node-backend-inventory.md), rather than porting the
-    stub forward. See app/drafts/router.py for why."""
-    if not user_id or not document_content:
-        raise ApiError(400, "User ID and document content are required.")
+# --- drafts ---------------------------------------------------------------
+#
+# drafts/{userId}/items/{id}, one document per draft. The editor saves by
+# itself while the user types. Never log a draft's text or name.
+
+# Firestore refuses documents over 1MB; Hindi takes 3 bytes a character.
+MAX_DRAFT_BYTES = 900_000
+UNTITLED = "Untitled draft"
+# Drafts used to be one per user, in drafts/{userId} itself, and nothing could
+# open them again. list_drafts() moves that one into the list under this id.
+OLD_DRAFT_ID = "saved-draft"
+
+
+def _drafts_document(user_id: str):
+    return get_firestore_client().collection("drafts").document(user_id)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _move_old_draft(parent) -> None:
+    old = parent.get()
+    content = (old.to_dict() or {}).get("content") if old.exists else None
+    if not content:
+        return
+    batch = get_firestore_client().batch()
+    batch.set(
+        parent.collection("items").document(OLD_DRAFT_ID),
+        {
+            "id": OLD_DRAFT_ID,
+            "name": "Saved draft",
+            "content": content,
+            "revision": 1,
+            "editor": "",
+            "updated_at": _now(),
+        },
+    )
+    batch.delete(parent)  # leaves the items under it alone
+    batch.commit()
+
+
+def list_drafts(user_id: str) -> List[dict]:
+    """Newest first, without the text."""
     try:
-        get_firestore_client().collection("drafts").document(user_id).set({"content": document_content})
+        parent = _drafts_document(user_id)
+        _move_old_draft(parent)
+        query = parent.collection("items").select(["id", "name", "updated_at"])
+        drafts = [doc.to_dict() for doc in query.stream()]
     except Exception as exc:
+        logger.error("Listing drafts failed: %s", type(exc).__name__)
+        raise ApiError(500, "Error fetching your drafts") from exc
+    drafts.sort(key=lambda d: d.get("updated_at", ""), reverse=True)
+    return drafts
+
+
+def get_draft(user_id: str, draft_id: str) -> dict:
+    try:
+        stored = _drafts_document(user_id).collection("items").document(draft_id).get()
+    except Exception as exc:
+        logger.error("Opening a draft failed: %s", type(exc).__name__)
+        raise ApiError(500, "Error opening the draft") from exc
+    if not stored.exists:
+        raise ApiError(404, "This draft no longer exists.")
+    return stored.to_dict()
+
+
+def _write_draft(transaction, document, draft: dict, revision: int) -> Optional[dict]:
+    """The saved draft, or None if someone else changed it since `revision`."""
+    stored = document.get(transaction=transaction)
+    current = stored.to_dict() if stored.exists else None
+    if current is None:
+        if revision:
+            return None  # deleted in another tab
+        latest = 0
+    else:
+        latest = current.get("revision", 0)
+        # The same open editor may resend a save whose answer got lost.
+        if latest != revision and current.get("editor") != draft["editor"]:
+            return None
+    saved = {**draft, "revision": latest + 1, "updated_at": _now()}
+    transaction.set(document, saved)
+    return saved
+
+
+def save_draft(
+    user_id: str, draft_id: str, name: str, content: str, revision: int, editor: str
+) -> dict:
+    """Create or update a draft. `revision` is the one the editor last saw (0
+    for a new draft), so an old tab can't overwrite newer text."""
+    if len(content.encode("utf-8", errors="replace")) > MAX_DRAFT_BYTES:
+        raise ApiError(413, "This draft is too long to save. Split it into two drafts.")
+    draft = {"id": draft_id, "name": name.strip() or UNTITLED, "content": content, "editor": editor}
+    try:
+        client = get_firestore_client()
+        document = client.collection("drafts").document(user_id).collection("items").document(draft_id)
+        saved = firestore.transactional(_write_draft)(client.transaction(), document, draft, revision)
+    except Exception as exc:
+        logger.error("Saving a draft failed: %s", type(exc).__name__)
         raise ApiError(500, "Error saving draft") from exc
+    if saved is None:
+        raise ApiError(409, "This draft was changed or deleted somewhere else.")
+    return saved
+
+
+def delete_draft(user_id: str, draft_id: str) -> None:
+    try:
+        _drafts_document(user_id).collection("items").document(draft_id).delete()
+    except Exception as exc:
+        logger.error("Deleting a draft failed: %s", type(exc).__name__)
+        raise ApiError(500, "Error deleting draft") from exc

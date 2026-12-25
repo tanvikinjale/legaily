@@ -2,6 +2,47 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The Doc.AI look, shared by every page: off-white canvas, white panels with
+   a hairline border, pill buttons. `.btn` is for a page's main action; the rest
+   are `.btn-outline`. Solid dark orange because white text on the brand
+   gradient is too hard to read. */
+@layer components {
+  .page {
+    @apply min-h-[92vh] w-full bg-surface font-poppins lg:min-h-[calc(100vh-72px)];
+  }
+  .page-body {
+    @apply mx-auto max-w-[1360px] px-4 pb-12 pt-8 sm:px-6 lg:px-12;
+  }
+  .page-title {
+    @apply text-[28px] font-bold leading-tight text-black;
+  }
+  .page-intro {
+    @apply mt-2 max-w-[720px] text-[15px] text-ink-muted;
+  }
+  .panel {
+    @apply rounded-[12px] border border-line bg-white shadow-[0px_4px_6px_rgba(0,0,0,0.03)];
+  }
+  .panel-title {
+    @apply text-[14px] font-bold uppercase text-ink;
+  }
+  .btn,
+  .btn-outline {
+    @apply inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-pill px-5 text-[14px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn {
+    @apply bg-brand-dark text-white hover:bg-[#b8300f];
+  }
+  .btn-outline {
+    @apply border border-brand bg-white text-brand-dark hover:bg-brand/5;
+  }
+  .field {
+    @apply min-h-[44px] w-full rounded-[8px] border border-line bg-white px-3.5 text-[14px] font-normal text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-60;
+  }
+  .field-label {
+    @apply block text-[14px] font-semibold text-ink;
+  }
+}
+
 @layer utilities {
   /* The header nav scrolls horizontally on narrow viewports so the full
      route list stays reachable, but the scrollbar itself renders as a

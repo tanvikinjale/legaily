@@ -4,8 +4,9 @@ Uses the ApiError {"error": ...} shape, like every other /api/* router.
 """
 from typing import List
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends
 
+from app.auth.dependencies import get_current_user_id
 from app.profile import service
 from app.profile.schemas import ROLES, Profile, SaveProfileRequest
 
@@ -20,10 +21,10 @@ async def roles():
 
 
 @router.get("", response_model=Profile)
-async def read(userId: str = Query("")):
-    return service.get_profile(userId)
+async def read(user_id: str = Depends(get_current_user_id)):
+    return service.get_profile(user_id)
 
 
 @router.put("", response_model=Profile)
-async def save(payload: SaveProfileRequest):
-    return service.save_profile(payload.userId, payload.displayName, payload.role)
+async def save(payload: SaveProfileRequest, user_id: str = Depends(get_current_user_id)):
+    return service.save_profile(user_id, payload.displayName, payload.role)

@@ -1,31 +1,36 @@
-import React, { useEffect, useState } from "react";
-import axios from "axios";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
+  ArrowRight,
   BookMarked,
   CalendarDays,
   Check,
   FileText,
   Loader2,
-  LogOut,
-  Mail,
-  User,
+  Search,
 } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
+import {
+  describeResetError,
+  resetPassword,
+  useAuth,
+} from "../auth/AuthContext";
 
-// Email and uid come from localStorage (SignIn.jsx) and are not editable —
-// they're managed by Firebase and `GET /api/auth/getuser` needs a Bearer
-// token the frontend never receives. Display name and role ARE editable and
-// live in Firestore at profiles/{userId} via /api/profile.
+const FIELD = "field mt-1.5";
+
+// Email, photo, join date and sign-in methods come from the Firebase session.
+// Display name and role live in Firestore at profiles/{userId}, via
+// /api/profile. The role is descriptive only and grants nothing.
 const Profile = () => {
-  const navigate = useNavigate();
-  const userId = localStorage.getItem("userId");
-  const email = localStorage.getItem("email");
+  const { user } = useAuth();
+  const userId = user?.uid;
+  const email = user?.email;
 
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState("");
   const [roles, setRoles] = useState([]);
-  const [saved, setSaved] = useState(null); // last-saved values, for dirty check
+  const [saved, setSaved] = useState(null); // last-saved values; null = not loaded
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [justSaved, setJustSaved] = useState(false);
@@ -33,227 +38,374 @@ const Profile = () => {
   const [savedCases, setSavedCases] = useState(null);
   const [templates, setTemplates] = useState(null);
 
-  // These two live on the device, not the server.
-  const diaryEntries = readLocalCount("legaily.diaryEntries");
+  const [matters, setMatters] = useState(null);
+
+  // Lives on the device, not the server.
   const recentSearches = readLocalCount("legaily.recentCaseSearches");
+
+  const showProfile = (data) => {
+    const next = { displayName: data.displayName || "", role: data.role || "" };
+    setDisplayName(next.displayName);
+    setRole(next.role);
+    setSaved(next);
+  };
+
+  const loadProfile = useCallback(() => {
+    setLoadFailed(false);
+    api
+      .get("/api/profile")
+      .then((r) => showProfile(r.data))
+      .catch(() => setLoadFailed(true));
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
-    const params = { params: { userId } };
-
-    axios
-      .get(`${API_BASE_URL}/api/profile`, params)
-      .then((r) => {
-        setDisplayName(r.data.displayName || "");
-        setRole(r.data.role || "");
-        setSaved({ displayName: r.data.displayName || "", role: r.data.role || "" });
-      })
-      .catch(() => setProfileError("Could not load your profile."));
+    loadProfile();
 
     // The role list comes from the server so the dropdown and the
     // validation cannot drift apart.
-    axios
-      .get(`${API_BASE_URL}/api/profile/roles`)
+    api
+      .get("/api/profile/roles")
       .then((r) => setRoles(r.data || []))
       .catch(() => setRoles([]));
 
-    axios
-      .get(`${API_BASE_URL}/api/cases/saved`, params)
+    api
+      .get("/api/cases/saved")
       .then((r) => setSavedCases(r.data?.length ?? 0))
       .catch(() => setSavedCases("—"));
 
-    axios
-      .get(`${API_BASE_URL}/api/drafts/userTemplates`, params)
+    api
+      .get("/api/drafts/userTemplates")
       .then((r) => setTemplates(r.data?.length ?? 0))
       .catch(() => setTemplates("—"));
-  }, [userId]);
+
+    api
+      .get("/api/diary")
+      .then((r) => setMatters(r.data?.length ?? 0))
+      .catch(() => setMatters("—"));
+  }, [userId, loadProfile]);
 
   const dirty =
-    saved !== null && (displayName !== saved.displayName || role !== saved.role);
+    saved !== null &&
+    (displayName !== saved.displayName || role !== saved.role);
 
-  const saveProfile = async () => {
+  const saveProfile = async (e) => {
+    e.preventDefault();
+    if (!dirty || saving) return;
     setSaving(true);
     setProfileError("");
     try {
-      const { data } = await axios.put(`${API_BASE_URL}/api/profile`, {
-        userId,
-        displayName,
-        role,
-      });
-      setDisplayName(data.displayName);
-      setRole(data.role);
-      setSaved({ displayName: data.displayName, role: data.role });
+      const { data } = await api.put("/api/profile", { displayName, role });
+      showProfile(data);
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 2500);
     } catch (err) {
       setProfileError(
-        err.response?.data?.error || "Could not save your profile."
+        err.response?.data?.error || "Could not save your profile.",
       );
     } finally {
       setSaving(false);
     }
   };
 
-  const signOut = () => {
-    localStorage.removeItem("userId");
-    localStorage.removeItem("email");
-    navigate("/sign-in");
+  const discard = () => {
+    setDisplayName(saved.displayName);
+    setRole(saved.role);
+    setProfileError("");
   };
 
-  const initial = (displayName || email || "?").trim().charAt(0).toUpperCase();
+  // The saved name, not the one being typed, so the heading changes on save.
+  const shownName =
+    saved?.displayName || user?.displayName || email?.split("@")[0] || "";
+  const joined = formatMonth(user?.metadata?.creationTime);
 
   return (
-    <div className="min-h-[92vh] w-full bg-white p-6 font-poppins lg:min-h-[calc(100vh-72px)] lg:p-8">
-      <div className="mx-auto max-w-[720px]">
-        <h1 className="text-[28px] font-bold text-black">Your profile</h1>
+    <div className="page">
+      <div className="page-body">
+        <h1 className="page-title">Your profile</h1>
+        <p className="page-intro">
+          Your details, your saved work and how you sign in.
+        </p>
 
-        {/* Identity */}
-        <div className="mt-6 flex flex-wrap items-center gap-5 rounded-[19px] border border-ink-faint/25 bg-white p-6 shadow-brand-card">
-          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-brand-from/80 to-brand-to text-[26px] font-bold text-white">
-            {initial}
-          </span>
-          <div className="min-w-0 flex-1">
-            {displayName && (
-              <p className="truncate text-[19px] font-bold text-ink">
-                {displayName}
-                {role && (
-                  <span className="ml-2 rounded-full bg-brand/10 px-2 py-0.5 align-middle text-[11px] font-semibold text-brand">
-                    {role}
-                  </span>
-                )}
+        <div className="mt-5 flex flex-col gap-8 lg:flex-row lg:items-start">
+          <div className="flex w-full flex-col gap-6 lg:w-[380px] lg:shrink-0">
+            <section className="panel p-6">
+              <Avatar photo={user?.photoURL} name={shownName} />
+              <h2 className="mt-4 break-words text-[20px] font-bold leading-tight text-black">
+                {shownName}
+              </h2>
+              <p className="mt-1 break-all text-[14px] text-ink-muted">
+                {email}
               </p>
-            )}
-            <p className="flex items-center gap-2 text-[16px] font-semibold text-ink">
-              <Mail size={15} className="shrink-0 text-ink-faint" />
-              <span className="truncate">{email || "No email on record"}</span>
-            </p>
-            <p className="mt-1 flex items-center gap-2 text-[12px] text-ink-faint">
-              <User size={13} className="shrink-0" />
-              <span className="truncate" title={userId || ""}>
-                {userId || "—"}
-              </span>
-            </p>
-          </div>
-          <button
-            onClick={signOut}
-            className="flex h-[39px] items-center gap-2 rounded-pill border-2 border-brand px-5 text-[15px] font-semibold text-brand transition-colors hover:bg-brand/5"
-          >
-            <LogOut size={16} />
-            Sign out
-          </button>
-        </div>
+              <dl className="mt-5 divide-y divide-line border-t border-line text-[14px]">
+                {[
+                  ["Role", saved?.role],
+                  ["Member since", joined],
+                ]
+                  .filter(([, value]) => value)
+                  .map(([name, value]) => (
+                    <div key={name} className="flex justify-between gap-4 py-3">
+                      <dt className="text-ink-muted">{name}</dt>
+                      <dd className="font-semibold">{value}</dd>
+                    </div>
+                  ))}
+              </dl>
+            </section>
 
-        {/* Editable fields */}
-        <h2 className="mt-8 text-[13px] font-bold uppercase tracking-wide text-ink-faint">
-          Your details
-        </h2>
-        <div className="mt-3 rounded-[19px] border border-ink-faint/25 bg-white p-6 shadow-brand-card">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-[13px] font-semibold text-ink">
-              Display name
-              <input
-                type="text"
-                value={displayName}
-                maxLength={80}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="How you want to be addressed"
-                className="mt-1.5 h-[42px] w-full rounded-[20px] border-2 border-brand px-4 text-[14px] font-normal text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand"
+            <SignInMethods user={user} />
+          </div>
+
+          <div className="flex min-w-0 flex-1 flex-col gap-6">
+            <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+              <StatCard
+                icon={BookMarked}
+                label="Saved cases"
+                value={savedCases}
+                empty="Find a case to save"
+                to="/available-documents"
               />
-            </label>
+              <StatCard
+                icon={FileText}
+                label="Your templates"
+                value={templates}
+                empty="Create a template"
+                to="/drafts"
+              />
+              <StatCard
+                icon={CalendarDays}
+                label="Diary matters"
+                value={matters}
+                empty="Add a hearing"
+                to="/adv.diary"
+              />
+              <StatCard
+                icon={Search}
+                label="Recent searches"
+                value={recentSearches}
+                empty="Search case law"
+                to="/available-documents"
+                deviceOnly
+              />
+            </div>
 
-            <label className="text-[13px] font-semibold text-ink">
-              Role
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="mt-1.5 h-[42px] w-full rounded-[20px] border-2 border-brand bg-white px-4 text-[14px] font-normal text-ink focus:outline-none focus:ring-1 focus:ring-brand"
-              >
-                <option value="">Not set</option>
-                {roles.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {/* Editable fields */}
+            <section className="panel p-6">
+              <h2 className="panel-title">Your details</h2>
+
+              {loadFailed ? (
+                <div role="alert" className="mt-4 text-[14px] text-ink-muted">
+                  Could not load your details.{" "}
+                  <button
+                    type="button"
+                    onClick={loadProfile}
+                    className="font-semibold text-brand-dark hover:underline"
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={saveProfile}>
+                  <fieldset
+                    disabled={saved === null || saving}
+                    className="mt-4 grid gap-4 sm:grid-cols-2"
+                  >
+                    <label className="text-[14px] font-semibold text-ink">
+                      Display name
+                      <input
+                        type="text"
+                        value={displayName}
+                        maxLength={80}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder={
+                          user?.displayName || "How you want to be addressed"
+                        }
+                        className={FIELD}
+                      />
+                    </label>
+
+                    <label className="text-[14px] font-semibold text-ink">
+                      Role
+                      <select
+                        value={role}
+                        onChange={(e) => setRole(e.target.value)}
+                        className={FIELD}
+                      >
+                        <option value="">Not set</option>
+                        {/* Keeps the saved role showing if the list fails to load. */}
+                        {(roles.includes(role) || !role
+                          ? roles
+                          : [role, ...roles]
+                        ).map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </fieldset>
+                  <p className="mt-3 text-[14px] text-ink-muted">
+                    Your role changes how explanations are written for you.
+                  </p>
+
+                  <div className="mt-6 flex flex-wrap items-center gap-4">
+                    <button
+                      type="submit"
+                      disabled={!dirty || saving}
+                      className="btn"
+                    >
+                      {saving && <Loader2 size={15} className="animate-spin" />}
+                      {saving ? "Saving…" : "Save changes"}
+                    </button>
+                    {dirty && !saving && (
+                      <button
+                        type="button"
+                        onClick={discard}
+                        className="text-[14px] font-semibold text-ink-muted hover:text-ink hover:underline"
+                      >
+                        Discard
+                      </button>
+                    )}
+                    <span role="status" className="text-[14px] font-semibold">
+                      {justSaved && !dirty && (
+                        <span className="flex items-center gap-1.5 text-emerald-700">
+                          <Check size={15} />
+                          Saved
+                        </span>
+                      )}
+                    </span>
+                    {profileError && (
+                      <span role="alert" className="text-[14px] text-red-600">
+                        {profileError}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              )}
+            </section>
           </div>
-
-          <div className="mt-5 flex flex-wrap items-center gap-4">
-            <button
-              onClick={saveProfile}
-              disabled={!dirty || saving}
-              className="flex h-[39px] items-center gap-2 rounded-pill bg-gradient-to-r from-brand-from/80 to-brand-to px-6 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {saving && <Loader2 size={15} className="animate-spin" />}
-              {saving ? "Saving…" : "Save changes"}
-            </button>
-
-            {justSaved && (
-              <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ok">
-                <Check size={15} />
-                Saved
-              </span>
-            )}
-            {profileError && (
-              <span className="text-[13px] text-red-600">{profileError}</span>
-            )}
-          </div>
-
-          {/* "Role" in a legal app reads like a permission. It is not one
-              here, and saying so is cheaper than someone assuming it is. */}
-          {/* <p className="mt-4 text-[12px] leading-relaxed text-ink-muted">
-            Your role is for personalisation only — it does not grant access to
-            anything, and every feature is available whichever you pick.
-          </p> */}
         </div>
-
-        {/* Where the user's work lives */}
-        <h2 className="mt-8 text-[13px] font-bold uppercase tracking-wide text-ink-faint">
-          Your saved work
-        </h2>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <StatCard
-            icon={BookMarked}
-            label="Saved cases"
-            value={savedCases}
-            to="/available-documents"
-            hint="Stored on your account"
-          />
-          <StatCard
-            icon={FileText}
-            label="Your templates"
-            value={templates}
-            to="/drafts"
-            hint="Stored on your account"
-          />
-          <StatCard
-            icon={CalendarDays}
-            label="Diary entries"
-            value={diaryEntries}
-            to="/adv.diary"
-            hint="Stored on this device only"
-          />
-          <StatCard
-            icon={BookMarked}
-            label="Recent searches"
-            value={recentSearches}
-            to="/available-documents"
-            hint="Stored on this device only"
-          />
-        </div>
-
-        {/* Being straight about what "profile" means here. */}
-        {/* <p className="mt-6 rounded-[14px] bg-brand/5 px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
-          Your email and password are managed by Firebase, and there is no
-          screen in Legaily to change them yet. Your display name and role are
-          saved to your account. Diary entries and recent searches are kept in
-          this browser — clearing site data removes them, and they will not
-          follow you to another device.
-        </p> */}
       </div>
     </div>
   );
 };
+
+const Avatar = ({ photo, name }) => {
+  const [broken, setBroken] = useState(false);
+  const shape = "block h-[76px] w-[76px] shrink-0 rounded-full";
+
+  if (photo && !broken) {
+    // Google refuses some avatar requests that carry a referrer.
+    return (
+      <img
+        src={photo}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className={`${shape} object-cover`}
+      />
+    );
+  }
+  return (
+    <span aria-hidden="true" className={shape}>
+      <span className="flex h-full w-full items-center justify-center rounded-full bg-brand/10 text-[30px] font-bold text-brand-dark">
+        {(name || "?").charAt(0).toUpperCase()}
+      </span>
+    </span>
+  );
+};
+
+const SignInMethods = ({ user }) => {
+  const [state, setState] = useState("idle"); // idle | sending | sent
+  const [error, setError] = useState("");
+  const methods = (user?.providerData || []).map((p) => p.providerId);
+
+  const sendLink = async () => {
+    setError("");
+    setState("sending");
+    try {
+      await resetPassword(user.email);
+      setState("sent");
+    } catch (err) {
+      setError(describeResetError(err));
+      setState("idle");
+    }
+  };
+
+  return (
+    <section className="panel p-6">
+      <h2 className="panel-title">Sign-in</h2>
+      <ul className="mt-2 divide-y divide-line text-[14px]">
+        {methods.includes("google.com") && (
+          <li className="py-3">
+            <p className="font-semibold text-ink">Google</p>
+            <p className="text-[14px] text-ink-muted">
+              You sign in with your Google account.
+            </p>
+          </li>
+        )}
+        {methods.includes("password") && (
+          <li className="py-3">
+            <div className="flex items-center justify-between gap-4">
+              <p className="font-semibold text-ink">Email and password</p>
+              {state !== "sent" && (
+                <button
+                  type="button"
+                  onClick={sendLink}
+                  disabled={state === "sending"}
+                  className="shrink-0 text-[14px] font-semibold text-brand-dark hover:underline disabled:opacity-60"
+                >
+                  {state === "sending" ? "Sending…" : "Change password"}
+                </button>
+              )}
+            </div>
+            <p role="status" className="text-[14px] text-ink-muted">
+              {state === "sent"
+                ? "Check your email for a link to set a new password."
+                : "We'll email you a link to change it."}
+            </p>
+            {error && (
+              <p role="alert" className="mt-1 text-[14px] text-red-600">
+                {error}
+              </p>
+            )}
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+};
+
+const StatCard = ({ icon: Icon, label, value, empty, to, deviceOnly }) => (
+  <Link
+    to={to}
+    className="panel group flex flex-col p-5 transition-colors hover:border-brand"
+  >
+    <span className="flex items-center justify-between">
+      <Icon size={22} strokeWidth={1.5} className="text-brand" />
+      <ArrowRight
+        size={16}
+        className="text-ink-faint transition-transform group-hover:translate-x-1 group-hover:text-brand"
+      />
+    </span>
+    <span className="mt-4 text-[28px] font-bold leading-none text-ink">
+      {value === null ? "…" : value}
+    </span>
+    <span className="mt-1.5 text-[14px] font-semibold text-ink">{label}</span>
+    <span className="mt-0.5 text-[13px] text-ink-muted">
+      {value === 0
+        ? empty
+        : deviceOnly
+          ? "On this device only"
+          : "On your account"}
+    </span>
+  </Link>
+);
+
+function formatMonth(value) {
+  const date = new Date(value ?? NaN);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+}
 
 function readLocalCount(key) {
   try {
@@ -263,23 +415,5 @@ function readLocalCount(key) {
     return 0;
   }
 }
-
-const StatCard = ({ icon: Icon, label, value, to, hint }) => (
-  <Link
-    to={to}
-    className="group flex items-center gap-4 rounded-[16px] border border-ink-faint/25 bg-white p-5 shadow-brand-card transition-shadow hover:shadow-brand-glow"
-  >
-    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/10">
-      <Icon size={18} className="text-brand" />
-    </span>
-    <div className="min-w-0">
-      <p className="text-[20px] font-bold leading-none text-ink">
-        {value === null ? "…" : value}
-      </p>
-      <p className="mt-1 truncate text-[13px] font-semibold text-ink">{label}</p>
-      <p className="truncate text-[11px] text-ink-faint">{hint}</p>
-    </div>
-  </Link>
-);
 
 export default Profile;

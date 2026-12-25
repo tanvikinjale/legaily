@@ -10,6 +10,7 @@ module.exports = {
       colors: {
         brand: {
           DEFAULT: "#ff512f", // primary actions, active nav, accent text
+          dark: "#d63a17", // small text links: readable on white, unlike DEFAULT
           from: "#ff512f", // gradient start
           to: "#f09819", // gradient end
           soft: "#feb29a", // card side-panel gradient start

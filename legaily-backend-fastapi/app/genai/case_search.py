@@ -42,6 +42,12 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CASES_PATH = _ROOT / "indian_court_cases.json"
 _EMBEDDINGS_PATH = _ROOT / "case_embeddings.npy"
 
+
+class SearchLimitReached(RuntimeError):
+    """The daily cap on paid searches is spent and there is no local data to
+    fall back to. Retrying today won't help, so callers should say so."""
+
+
 _cases: Optional[list] = None
 _matrix: Optional[np.ndarray] = None
 
@@ -98,6 +104,7 @@ async def search_cases(
     A fallback response therefore ignores them; the UI says so via each
     case's `source`.
     """
+    limit_reached = False
     if kanoon.is_configured():
         try:
             return await kanoon.search(
@@ -112,13 +119,19 @@ async def search_cases(
             # local daily cap (KanoonBudgetError, a subclass) shouldn't take
             # case search down entirely — the offline dataset still answers.
             logger.warning("Indian Kanoon search failed, using local dataset: %s", exc)
+            limit_reached = isinstance(exc, kanoon.KanoonBudgetError)
 
     if pagenum > 0:
         # The local path has no second page — returning its top-k again
         # would silently duplicate results under a "Load more" button.
         return [], 0
 
-    cases = await search_local_cases(query, k)
+    try:
+        cases = await search_local_cases(query, k)
+    except RuntimeError as exc:
+        if limit_reached:
+            raise SearchLimitReached(str(exc)) from exc
+        raise
     return cases, len(cases)
 
 

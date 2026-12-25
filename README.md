@@ -18,18 +18,18 @@ and advocates who want the drafting and diary work to take less time.
 
 | Feature | What it does |
 |---|---|
-| **Doc.AI** | Upload a PDF and get it summarised, simplified, or translated into 13 Indian languages. Ask free-form questions about it. |
-| **Case Law Search** | Search real judgments from the Supreme Court, High Courts and tribunals via the Indian Kanoon API, filtered by court and date. |
-| **Judgment reader** | Read the full text beside an AI plain-language explanation, translatable into any of the 13 languages. Star judgments to keep them. |
-| **Legaily bot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). |
+| **Doc.AI** | Upload a PDF (scanned ones included) and get it summarised, simplified, or translated, in English or any of 13 Indian languages. Ask free-form questions about it. The model reads the whole document, not a retrieved excerpt, quotes the passages an answer rests on, and checks each quote against the PDF. Answers are written for the role on your profile (an advocate gets legal terms, others plain language). |
+| **Case Search** | Search real judgments from the Supreme Court, High Courts and tribunals via the Indian Kanoon API, filtered by court and date. Describe a problem in your own words to get suggested legal search terms. |
+| **Judgment reader** | Read the full text beside an AI explanation written for your role, in English or any of the 13 languages, with quotes checked against the judgment. Star judgments to keep them, with private notes. |
+| **Chatbot** | Describe a situation in your own words; get your rights, possible provisions, and concrete next steps — with pointers to real help (DLSA, NALSA helpline 15100). It notes the key facts you mention, which you can see and correct. Follow-ups work, and chats are saved to your account for 90 days unless you choose not to. |
 
 **For advocates**
 
 | Feature | What it does |
 |---|---|
 | **Draft editor** | Nine ready Indian templates (legal notice, S.138 cheque-bounce notice, affidavit, bail application, consumer complaint, rent agreement, power of attorney, RTI application, vakalatnama), your own saved templates, Word import, and PDF/DOCX export with basic formatting. |
-| **Advocate diary** | Hearings calendar that syncs new entries to Google Calendar. |
-| **Document sharing** | Upload a file, get a share code, hand the code to whoever needs the document. |
+| **Advocate diary** | Matters with their full hearing history, saved to your account. Flags matters with no next date, and copies upcoming hearings to Google Calendar. |
+| **Document sharing** | Hidden for now: not linked from the app. Upload a file, get a share code, hand the code to whoever needs the document. |
 
 ---
 
@@ -43,9 +43,10 @@ Google Gemini (`google-genai`) for generation and embeddings, the Indian
 Kanoon API for case law, numpy for retrieval, reportlab and python-docx for
 document export.
 
-No vector database and no local ML models: retrieval is a numpy cosine
-similarity over precomputed Gemini embeddings, which is faster than building
-an index for documents of this size.
+No vector database and no local ML models. Doc.AI sends the PDF itself to
+Gemini, which reads every page within its context window. The offline
+case-search fallback is a numpy cosine similarity over precomputed Gemini
+embeddings, which is faster than building an index for a corpus this size.
 
 ---
 
@@ -80,6 +81,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 | `FIREBASE_API_KEY`, `FIREBASE_STORAGE_BUCKET` | Auth and file storage |
 | `EMAIL`, `EMAIL_PASSWORD` | Gmail SMTP for share-code notifications |
 | `INDIAN_KANOON_API_TOKEN` | Live case search. Blank is fine — it falls back. |
+| `LANGSMITH_API_KEY` | Records speed, tokens and errors of Gemini calls, never what users write. Blank turns it off. |
 
 Case search's offline fallback needs a one-off build:
 
@@ -95,13 +97,16 @@ npm install
 npm start                                        # http://localhost:3000
 ```
 
-`.env` already points at `http://127.0.0.1:8080`. For Google Calendar sync,
-put `REACT_APP_GOOGLE_CLIENT_ID` in `.env.local`.
+`.env` already points at `http://127.0.0.1:8080`. Sign-in needs
+`REACT_APP_FIREBASE_API_KEY` in `.env.local` (the same value as the backend's
+`FIREBASE_API_KEY`); "Continue with Google" also needs
+`REACT_APP_FIREBASE_AUTH_DOMAIN` (`<project-id>.firebaseapp.com`). For Google Calendar sync, add `REACT_APP_GOOGLE_CLIENT_ID`
+there too.
 
 ### Tests
 
 ```bash
-cd legaily-backend-fastapi && pytest tests/      # 157 tests
+cd legaily-backend-fastapi && pytest tests/      # 426 tests
 cd legaily-frontend && CI=true npx react-scripts build
 ```
 
@@ -119,7 +124,8 @@ and a **daily cap on billed calls** — past the cap, case search degrades to
 the offline dataset instead of spending. Results and judgments are cached, and
 cache hits never consume the daily allowance.
 
-Gemini calls run on the free tier, which is shared between document Q&A,
+Gemini calls run on the free tier (20 requests a day for `gemini-3.6-flash` when
+measured in December 2026), which is shared between document Q&A,
 explanations and the chatbot.
 
 ---
@@ -128,12 +134,9 @@ explanations and the chatbot.
 
 Stated plainly, because they matter more than the feature list.
 
-- **Auth is not a security boundary.** The frontend stores a Firebase uid in
-  `localStorage` and route guards check only that it exists. `/api/*` endpoints
-  are unauthenticated and trust the `userId` they're given, so one user could
-  read another's saved cases or templates by passing their id. Closing this
-  means verifying a Firebase ID token per request — the backend already has the
-  machinery in `app/auth/`.
+- **Share codes are the only control on shared files.** Every page except the
+  landing page, and every API route, requires sign-in, but any signed-in user holding a code can download that
+  document, and there is no record of who did.
 - **The profile "role" grants nothing.** It's descriptive personalisation, not
   authorisation.
 - **Document sharing needs Firebase Storage enabled** on the project. Without
@@ -142,8 +145,8 @@ Stated plainly, because they matter more than the feature list.
   onward only** (~1,100), because that's as far back as the free eCourts
   dataset publishes headnotes. It exists so search never hard-fails, not as a
   substitute for the live API.
-- **No deployment configuration.** The app runs locally; nothing here describes
-  how to deploy it.
+- **Hosted on free plans** (Vercel and Render). The backend sleeps when idle, so
+  the first request can take up to a minute.
 - **AI output is unverified.** Summaries and explanations are generated from
   the source document or judgment and can be wrong. The UI always keeps the
   original one click away.

@@ -12,6 +12,7 @@ point of this migration step is "frontend needs no changes yet".
 """
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import service
@@ -160,3 +161,22 @@ def test_getuser_with_valid_token_matches_node_shape():
 
     assert response.status_code == 200
     assert response.json() == {"userId": "abc123", "email": "user@example.com", "emailVerified": True}
+
+
+@pytest.mark.parametrize(
+    "error,status",
+    [
+        (service.firebase_auth.InvalidIdTokenError("forged"), 401),
+        (service.firebase_auth.ExpiredIdTokenError("old", None), 401),
+        # Server-side faults must not look like the user being signed out.
+        (ValueError("A project ID is required to access the auth service."), 503),
+        (service.firebase_auth.CertificateFetchError("no network", None), 503),
+    ],
+)
+def test_a_bad_token_is_401_but_a_broken_server_is_503(error, status):
+    with patch.object(service, "get_firebase_app"), patch.object(
+        service.firebase_auth, "verify_id_token", side_effect=error
+    ):
+        response = client.get("/api/auth/getuser", headers={"Authorization": "Bearer t"})
+
+    assert response.status_code == status

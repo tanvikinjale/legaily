@@ -1,8 +1,8 @@
 import React, { useCallback, useState } from "react";
-import axios from "axios";
 import { useDropzone } from "react-dropzone";
 import { Check, Copy, Download, Loader2, Upload } from "lucide-react";
-import { API_BASE_URL } from "../api/config";
+import { api } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 
 // Replaces JudgeView.jsx and LawyerView.jsx, which framed this as a judge
 // handing a document to a lawyer. Nothing enforced those roles — both pages
@@ -22,7 +22,7 @@ const ShareDocument = () => {
   const [fetchError, setFetchError] = useState("");
   const [received, setReceived] = useState(null);
 
-  const email = localStorage.getItem("email");
+  const email = useAuth().user?.email;
 
   const onDrop = useCallback((accepted) => {
     if (!accepted[0]) return;
@@ -40,8 +40,7 @@ const ShareDocument = () => {
     try {
       const form = new FormData();
       form.append("file", file);
-      form.append("email", email || "");
-      const { data } = await axios.post(`${API_BASE_URL}/api/pdf/upload`, form);
+      const { data } = await api.post("/api/pdf/upload", form);
       setCode(data.code);
     } catch (err) {
       setUploadError(
@@ -70,8 +69,8 @@ const ShareDocument = () => {
     setFetchError("");
     setReceived(null);
     try {
-      const { data } = await axios.post(
-        `${API_BASE_URL}/api/pdf/access`,
+      const { data } = await api.post(
+        "/api/pdf/access",
         { uniqueID: inputCode.trim() },
         { responseType: "blob" }
       );

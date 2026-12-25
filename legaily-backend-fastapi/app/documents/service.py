@@ -16,11 +16,10 @@ Reframed as a plain share link:
   * The uploader gets the code back in the response (and by email) and
     passes it to whoever should have the file.
 
-CAVEAT, unchanged from before and worth stating plainly: /api/pdf/* is
-unauthenticated. The code is the only thing protecting a file, so treat it
-like a password — anyone holding it can download the document, and there is
-no per-user access control or audit trail. Fine for sharing a filing with
-opposing counsel; not fine for anything that needs to prove who fetched it.
+Both routes require a signed-in user, but the code decides which file you
+get, so treat it like a password — any user holding it can download the document, and there is no
+audit trail. Fine for sharing a filing with opposing counsel; not fine for
+anything that needs to prove who fetched it.
 
 MIGRATION NOTE: files uploaded under the old `{email}/{uuid}/` convention
 are not reachable through the new code-only lookup. Nothing migrates them;

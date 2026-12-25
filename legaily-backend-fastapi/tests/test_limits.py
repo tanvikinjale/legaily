@@ -19,6 +19,7 @@ from app.genai import kanoon as kanoon_mod
 from app.main import app
 
 client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("signed_in")
 
 
 @pytest.fixture(autouse=True)
@@ -265,7 +266,7 @@ def test_saved_cases_are_not_rate_limited_into_uselessness():
 
     with patch.object(cases_service, "get_firestore_client", return_value=firestore):
         codes = [
-            client.get("/api/cases/saved", params={"userId": "u"}).status_code
+            client.get("/api/cases/saved").status_code
             for _ in range(5)
         ]
 

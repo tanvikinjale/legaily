@@ -10,13 +10,18 @@ section and this session's summary.
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
+from app.auth.dependencies import get_current_user
 from app.auth.router import router as auth_router
 from app.cases.router import router as cases_router
+from app.chats.router import router as chats_router
+from app.core import tracing
 from app.core.errors import ApiError
+from app.diary.router import router as diary_router
 from app.documents.router import router as documents_router
 from app.drafts.router import router as drafts_router
 from app.core.config import settings
@@ -29,9 +34,11 @@ from app.profile.router import router as profile_router
 async def lifespan(_: FastAPI):
     # Nothing to set up — the Indian Kanoon client builds itself lazily on
     # first search, so a process that never searches never opens a socket.
-    # This exists only to close it cleanly on shutdown.
+    # This exists only to close it cleanly on shutdown, and to send any
+    # LangSmith traces still queued.
     yield
     await kanoon.aclose()
+    await run_in_threadpool(tracing.flush)
 
 
 app = FastAPI(title="legAily backend (unified)", lifespan=lifespan)
@@ -82,8 +89,15 @@ async def root():
 
 
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
-app.include_router(documents_router, prefix="/api/pdf", tags=["documents"])
-app.include_router(drafts_router, prefix="/api/drafts", tags=["drafts"])
-app.include_router(cases_router, prefix="/api/cases", tags=["cases"])
-app.include_router(profile_router, prefix="/api/profile", tags=["profile"])
-app.include_router(genai_router, tags=["genai"])
+
+# Everything below needs a verified Firebase ID token. Applied here rather
+# than per route so a new endpoint is protected by default. Only the auth
+# routes (you can't have a token yet) and the health check are public.
+_signed_in = [Depends(get_current_user)]
+app.include_router(documents_router, prefix="/api/pdf", tags=["documents"], dependencies=_signed_in)
+app.include_router(drafts_router, prefix="/api/drafts", tags=["drafts"], dependencies=_signed_in)
+app.include_router(cases_router, prefix="/api/cases", tags=["cases"], dependencies=_signed_in)
+app.include_router(chats_router, prefix="/api/chats", tags=["chats"], dependencies=_signed_in)
+app.include_router(diary_router, prefix="/api/diary", tags=["diary"], dependencies=_signed_in)
+app.include_router(profile_router, prefix="/api/profile", tags=["profile"], dependencies=_signed_in)
+app.include_router(genai_router, tags=["genai"], dependencies=_signed_in)

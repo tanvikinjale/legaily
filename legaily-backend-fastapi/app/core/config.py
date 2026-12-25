@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     indian_kanoon_api_token: str = ""
     indian_kanoon_base_url: str = "https://api.indiankanoon.org"
 
+    # LangSmith (app/core/tracing.py). No key means no tracing. The variable
+    # names are LangSmith's own, so its setup snippet can be pasted into .env.
+    langsmith_api_key: str = ""
+    langsmith_tracing: bool = True
+    langsmith_endpoint: str = "https://apac.api.smith.langchain.com"
+    # The agent must already exist in LangSmith. Replaces LANGSMITH_PROJECT:
+    # a trace can go to an agent or a project, not both.
+    langsmith_agent_id: str = "legaily"
+    langsmith_agent_environment: str = "local"
+
     # Cost guards for the billed Indian Kanoon calls (app/core/limits.py).
     #
     # The daily cap counts OUTBOUND calls, not requests — cache hits and
@@ -87,6 +97,10 @@ class Settings(BaseSettings):
     # while ordinary use never comes close. Raise it if real traffic starts
     # hitting the ceiling. -1 disables the cap.
     indian_kanoon_daily_call_cap: int = 100
+    # Chatbot answers per user per day, India time (app/chats/usage.py). The
+    # Gemini free tier allowed 20 requests a day for the WHOLE app, so raise
+    # this on a paid plan. 0 blocks the chatbot, -1 removes the limit.
+    chatbot_daily_messages: int = 10
     # Per-IP request volume, applied to the billed routes. 20/minute is far
     # above human click rate and far below what a script would want.
     # 0 disables rate limiting.
