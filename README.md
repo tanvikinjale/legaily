@@ -145,8 +145,8 @@ Stated plainly, because they matter more than the feature list.
   onward only** (~1,100), because that's as far back as the free eCourts
   dataset publishes headnotes. It exists so search never hard-fails, not as a
   substitute for the live API.
-- **No deployment configuration.** The app runs locally; nothing here describes
-  how to deploy it.
+- **Hosted on free plans** (Vercel and Render). The backend sleeps when idle, so
+  the first request can take up to a minute.
 - **AI output is unverified.** Summaries and explanations are generated from
   the source document or judgment and can be wrong. The UI always keeps the
   original one click away.

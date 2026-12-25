@@ -15,12 +15,12 @@ React frontend (legaily-frontend)
             Google Gemini, Indian Kanoon API)
 ```
 
-**Nothing is deployed and there is no deploy config in this repo** — see "Migration status". `legaily-backend-node` (the original Express backend) and the original top-level `main.py` are both deleted; `app/` replaced them. If an old Render service is still running somewhere, it is serving code that exists nowhere here.
+**Deployed from `main`**: the frontend on Vercel (https://legaily-seven.vercel.app), the backend on Render — see "Migration status and deployment". `legaily-backend-node` (the original Express backend) and the original top-level `main.py` are both deleted; `app/` replaced them.
 
 ## Repository layout
 
 - `legaily-frontend/` — React 18 app (Create React App), the "Legaily" legal-aid UI. Talks to one backend via `REACT_APP_API_URL` (`src/api/config.js`), default `http://127.0.0.1:8080`.
-- `legaily-backend-fastapi/` — the FastAPI backend, all of it under `app/`. The original top-level `main.py` (AI/NLP-only) and both deploy configs have been deleted; `app/` replaced them entirely.
+- `legaily-backend-fastapi/` — the FastAPI backend, all of it under `app/`. The original top-level `main.py` (AI/NLP-only) has been deleted; `app/` replaced them entirely.
 - `migration/` — **local only, gitignored, not on GitHub.** Planning docs from the Node→FastAPI consolidation (`plan.md`, `node-backend-inventory.md`, `fastapi-backend-inventory.md`, `gap-analysis.md`). The migration is finished and `node-backend-inventory.md` describes a directory that no longer exists, so they were unpublished rather than deleted. **A fresh clone will not have them** — references to `migration/*` below are pointers into that local record, not into the repo. Anything still load-bearing has been lifted into this file.
 - `README.md` — the public-facing readme: features, setup, costs, and an explicit "known limitations" section covering the auth gap and the Storage dependency.
 
@@ -162,7 +162,7 @@ What the real tests showed:
     - ⚠️ Tested only against stand-ins for Google (2026-12-25); remove this once it has run for real.
   - `src/styles/calendar.css` themes `react-big-calendar`, whose internals Tailwind can't reach.
 
-## Migration status: single backend, and no deployment
+## Migration status and deployment
 
 The consolidation recorded in `migration/plan.md` is **complete**. There is now exactly one backend — `legaily-backend-fastapi/app/` — and nothing else to migrate.
 
@@ -172,12 +172,12 @@ The consolidation recorded in `migration/plan.md` is **complete**. There is now 
 - `legaily-frontend` points at `app/` (`REACT_APP_API_URL=http://127.0.0.1:8080`).
 - Much of `app/` **has** now been verified against real infrastructure: Firestore (profiles, saved cases, draft templates), Gemini (chatbot, explanations, embeddings) and the live Indian Kanoon API were all exercised end-to-end, not just via mocked `TestClient`.
 
-**What's NOT true — don't assume otherwise:**
-- **There is no deployment configuration at all.** `render.yaml` and `vercel.json` were deleted: the first deployed the now-deleted `main.py`, the second pointed at `backend/main.py` and `api/main.py`, which never existed here. Nothing in this repo describes how to deploy it. Adding that is a from-scratch task, not an edit.
-- **Any old Render/Vercel service is beyond this repo's reach.** If `https://legailyjs.onrender.com` (the old Node backend) is still running, it is serving code that exists nowhere here. Stopping it requires the Render dashboard.
+**Deployment** (config added 2026-08-10):
+- **Frontend**: Vercel, connected to the GitHub repo. Every push gets a private preview, and `main` goes to production. `legaily-frontend/vercel.json` sends every path to `index.html`. Its settings need `REACT_APP_API_URL`, `REACT_APP_FIREBASE_API_KEY` and `REACT_APP_FIREBASE_AUTH_DOMAIN`; they are read at build time, so redeploy after changing one. Without the Firebase key nobody can sign in.
+- **Backend**: Render, free plan (`render.yaml`, service `legaily-backend`, https://legaily-backend.onrender.com). It sleeps after 15 minutes without traffic. Secrets are set in the Render dashboard, and the Firebase service account is a Secret File at `/etc/secrets/firebase-key.json`. `CORS_ALLOWED_ORIGINS` should be the Vercel address.
+- The live domain must be under Firebase Auth → Settings → Authorized domains, or Google sign-in fails there.
+- An older service, `https://legailyjs.onrender.com` (the deleted Node backend), may still be running. It can only be stopped in the Render dashboard.
 - **Firebase Storage is not enabled on the project**, so the `/api/pdf/*` share flow and the Storage-backed draft library cannot work live — see "Document sharing" in Features.
-
-**For a real deployment**, the pieces are: a start command (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`), the env vars listed under "Environment variables", a way to supply the service-account JSON that `GOOGLE_APPLICATION_CREDENTIALS` points at, and a static build of `legaily-frontend` with `REACT_APP_API_URL` set to the deployed backend.
 
 ## Commands
 
@@ -241,7 +241,7 @@ The Firebase **client SDK owns the session**. `SignIn.jsx` calls `signIn()` in `
 
 ### Backend (`legaily-backend-fastapi/app/`)
 
-**The only backend.** Package layout: `auth/`, `cases/`, `chats/`, `diary/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). **Not deployed anywhere** — there is no deploy config in this repo at all (see "Migration status").
+**The only backend.** Package layout: `auth/`, `cases/`, `chats/`, `diary/`, `documents/`, `drafts/`, `genai/`, `profile/`, `email/`, `core/` (routers/services/schemas per domain — see `migration/plan.md` §1). Run with `uvicorn app.main:app`, which is what `API_BASE_URL` points at (`http://127.0.0.1:8080`). Deployed on Render (see "Migration status and deployment").
 
 Migrated routes preserve their origin's exact request/response shapes — status codes, JSON keys, even plain-text vs. JSON error bodies, and the old top-level `main.py`'s `{"detail": ...}` vs. the Node backend's `{"error": ...}` convention, both kept rather than unified. Routes added since (`/chatbot`, `/api/cases/*`, `/api/profile`, the drafts template endpoints) use `{"error": ...}` under `/api/*` and `{"detail": ...}` at the top level, matching that split. See `migration/plan.md` §5 and the callouts below.
 
@@ -391,7 +391,7 @@ Elements in the design with no backing logic were omitted rather than shipped de
 ## Known inconsistencies to be aware of
 
 - `Docai.jsx` (`/doc.ai`) and `Translate.jsx` (`/idk`, not linked from anywhere) both drive the same `/process_pdf/` endpoint. Only `Docai.jsx` sends `task`, so `/idk` still "translates" by asking for an explanation — check both before assuming a change to PDF Q&A only needs to happen in one place.
-- **There is nothing deployed and no deploy config.** Port `8080` is a local convention only — nothing enforces it beyond `legaily-frontend/.env`'s default. See "Migration status" for what a real deployment would need.
+- Port `8080` is a local convention only; nothing enforces it beyond `legaily-frontend/.env`'s default.
 - **Firebase Storage is not enabled on the project**, so `/api/pdf/*` (document sharing) and `/api/drafts/getAllTemplateNames` (the uploaded template library) cannot work live, whatever the code does. Firestore, Auth, Gemini and Indian Kanoon all work.
 
 ## Security notes (do not "fix" silently — flag to the user first)
